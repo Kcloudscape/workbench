@@ -26,21 +26,18 @@
     <!-- 活跃热力图 -->
     <section class="card heat-card anim-rise" style="--d:2;" aria-label="活跃热力图">
       <div class="row-between" style="margin-bottom:12px;">
-        <div style="font-weight:500;font-size:14px;">活跃热力 <span class="small muted" style="margin-left:6px;">近 {{ heatTotal }} 条改动 · 持续 {{ heatActiveDays }} 天</span></div>
+        <div style="font-weight:500;font-size:14px;">活跃热力 <span class="small muted" style="margin-left:6px;">近一年 {{ heatTotal }} 条改动 · 活跃 {{ heatActiveDays }} 天</span></div>
         <div class="hm-legend small muted">少
           <span v-for="i in 5" :key="i" class="hm-cell" :class="'lv' + (i - 1)" style="width:11px;height:11px;border-radius:3px;display:inline-block;"></span>
         多</div>
       </div>
       <div class="hm-wrap">
-        <div class="hm-months">
-          <template v-for="m in heatMonths" :key="m.col">
-            <span class="hm-spacer" :style="{ width: ((m.col - 1) * 14) + 'px' }"></span>
-            <span class="hm-month">{{ m.label }}</span>
-          </template>
-        </div>
-        <div class="hm-grid">
-          <div v-for="(wk, wi) in heatWeeks" :key="wi" class="hm-col">
-            <span v-for="c in wk.cells" :key="c.key" class="hm-cell" :class="[c.future ? 'hf' : 'lv' + heatLevel(c.count)]" :title="c.label"></span>
+        <div class="hm-inner">
+          <div class="hm-months">
+            <span v-for="m in heatMonths" :key="m.col" class="hm-month" :style="{ gridColumn: m.col }">{{ m.label }}</span>
+          </div>
+          <div class="hm-grid">
+            <span v-for="c in heatCells" :key="c.key" class="hm-cell" :class="[c.future ? 'hf' : 'lv' + heatLevel(c.count)]" :title="c.label"></span>
           </div>
         </div>
       </div>
@@ -129,25 +126,26 @@
             <div class="dw-stat"><div class="dw-stat-num">{{ detailTimeline.length }}</div><div class="dw-stat-label">活跃天数</div></div>
             <div class="dw-stat"><div class="dw-stat-num dw-stat-sm">{{ detailProject.latest_log_date || '—' }}</div><div class="dw-stat-label">最近动态</div></div>
           </div>
-          <div class="dw-actions">
-            <button class="btn small" @click="openProjectModal(detailProject)">编辑项目</button>
-            <button class="btn small danger" @click="removeProject(detailProject)">删除</button>
-          </div>
         </section>
 
-        <!-- 新增记录 -->
-        <section class="dw-form">
-          <div class="dw-sec-title">新增改动记录</div>
-          <div style="display:flex;gap:10px;margin-bottom:10px;">
-            <input type="date" v-model="logForm.log_date" style="width:150px;" />
-            <div class="seg" style="flex:1;margin-bottom:0;">
-              <button v-for="t in LOG_TYPES" :key="t" class="seg-btn" :class="{ on: logForm.type === t }"
-                style="font-size:12px;padding:5px 0;" @click="logForm.type = t">{{ t }}</button>
+        <!-- 新增记录（可折叠） -->
+        <section class="dw-form-sec">
+          <button class="dw-form-toggle" @click="formOpen = !formOpen">
+            <span>{{ formOpen ? '收起录入' : '＋ 新增改动记录' }}</span>
+            <span class="dw-toggle-arrow" :class="{ open: formOpen }">▾</span>
+          </button>
+          <div v-show="formOpen" class="dw-form-body">
+            <div style="display:flex;gap:10px;margin-bottom:10px;">
+              <input type="date" v-model="logForm.log_date" style="width:150px;" />
+              <div class="seg" style="flex:1;margin-bottom:0;">
+                <button v-for="t in LOG_TYPES" :key="t" class="seg-btn" :class="{ on: logForm.type === t }"
+                  style="font-size:12px;padding:5px 0;" @click="logForm.type = t">{{ t }}</button>
+              </div>
             </div>
+            <div class="field" style="margin-bottom:8px;"><input v-model="logForm.title" placeholder="做了什么，如：xx功能建设" @keyup.enter="saveLog" /></div>
+            <textarea v-model="logForm.content" rows="2" placeholder="补充细节（可选）" style="margin-bottom:10px;"></textarea>
+            <button class="btn primary small" @click="saveLog">添加记录</button>
           </div>
-          <div class="field" style="margin-bottom:8px;"><input v-model="logForm.title" placeholder="做了什么，如：xx功能建设" @keyup.enter="saveLog" /></div>
-          <textarea v-model="logForm.content" rows="2" placeholder="补充细节（可选）" style="margin-bottom:10px;"></textarea>
-          <button class="btn primary small" @click="saveLog">添加记录</button>
         </section>
 
         <!-- 时间线 -->
@@ -171,6 +169,12 @@
           </div>
           <div v-if="!detailTimeline.length" class="empty" style="padding:20px 0;">该项目还没有改动记录</div>
         </section>
+
+        <!-- 底栏：操作按钮右下角 -->
+        <footer class="dw-foot">
+          <button class="btn small" @click="openProjectModal(detailProject)">编辑项目</button>
+          <button class="btn small danger" @click="removeProject(detailProject)">删除</button>
+        </footer>
       </div>
     </Transition>
   </div>
@@ -189,6 +193,7 @@ const editingProject = ref(null);
 const projectForm = reactive({ name: '', status: '建设中', progress: 0, description: '' });
 const detailProject = ref(null);
 const detailLogs = ref([]);
+const formOpen = ref(false);
 const logForm = reactive({ log_date: todayStr(), type: '功能建设', title: '', content: '' });
 const heatmap = ref([]);
 
@@ -221,7 +226,7 @@ const detailTimeline = computed(() => {
   return [...map.entries()].sort((a, b) => b[0] < a[0] ? -1 : 1).map(([date, items]) => ({ date, items }));
 });
 
-// ---------- 热力图 ----------
+// ---------- 热力图（近一年，按周对齐到周日） ----------
 const heatMap = computed(() => new Map(heatmap.value.map(d => [d.date, d.count])));
 const heatTotal = computed(() => heatmap.value.reduce((s, d) => s + d.count, 0));
 const heatActiveDays = computed(() => heatmap.value.filter(d => d.count > 0).length);
@@ -232,40 +237,42 @@ function fmtDate(d) {
   return `${d.getFullYear()}-${m}-${day}`;
 }
 
-const heatWeeks = computed(() => {
-  const today = new Date(); today.setHours(23, 59, 59, 0);
+const heatData = computed(() => {
+  const today = new Date();
+  today.setHours(23, 59, 59, 0);
   const start = new Date(today);
-  start.setDate(start.getDate() - 181);
+  start.setDate(start.getDate() - 364);
   start.setDate(start.getDate() - start.getDay()); // 对齐到周日
-  const weeks = [];
+  const cells = [];
+  const months = [];
   const cur = new Date(start);
   let lastMonth = -1;
+  let col = 0;
   while (cur <= today) {
-    const col = [];
     for (let i = 0; i < 7; i++) {
       const d = new Date(cur);
       const key = fmtDate(d);
       const future = d > today;
-      const count = future ? null : (heatMap.value.get(key) || 0);
-      col.push({
+      cells.push({
         key,
-        count,
+        count: future ? null : (heatMap.value.get(key) || 0),
         future,
-        label: future ? '' : `${key}${count ? ` · ${count} 条改动` : ' · 无改动'}`
+        label: future ? '' : `${key}${heatMap.value.get(key) ? ` · ${heatMap.value.get(key)} 条改动` : ' · 无改动'}`
       });
       cur.setDate(cur.getDate() + 1);
     }
-    const firstMonth = new Date(cur); firstMonth.setDate(firstMonth.getDate() - 7);
-    const m = firstMonth.getMonth();
-    weeks.push({ cells: col, monthLabel: m !== lastMonth ? `${m + 1}月` : '', monthCol: weeks.length });
+    const colStart = new Date(cur);
+    colStart.setDate(colStart.getDate() - 7);
+    const m = colStart.getMonth();
+    if (m !== lastMonth) months.push({ label: `${m + 1}月`, col: col + 1 });
     lastMonth = m;
+    col++;
   }
-  return weeks;
+  return { cells, months };
 });
 
-const heatMonths = computed(() =>
-  heatWeeks.value.filter(w => w.monthLabel).map(w => ({ label: w.monthLabel, col: w.monthCol + 1 }))
-);
+const heatCells = computed(() => heatData.value.cells);
+const heatMonths = computed(() => heatData.value.months);
 
 function heatLevel(c) {
   if (!c) return 0;

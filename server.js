@@ -238,9 +238,9 @@ api.post('/checkin', (req, res) => {
   });
 });
 
-// ---------- 热力图（每天改动记录数，默认近 26 周） ----------
+// ---------- 热力图（每天改动记录数，默认近一年） ----------
 api.get('/heatmap', (req, res) => {
-  const days = Math.min(365, Math.max(30, Number(req.query.days) || 182));
+  const days = Math.min(366, Math.max(30, Number(req.query.days) || 365));
   const rows = db.prepare(`
     SELECT log_date AS d, COUNT(*) AS c FROM project_logs
     WHERE log_date >= date('now','localtime', ?)
