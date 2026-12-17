@@ -127,14 +127,39 @@ api.delete('/logs/:id', (req, res) => {
 });
 
 // ---------- 报告 ----------
+// 报告周期 → 改动记录日期范围
+function reportRange(t, key) {
+  if (t === 'daily') return [key, key];
+  if (t === 'monthly') {
+    const [y, m] = key.split('-').map(Number);
+    const last = new Date(y, m, 0).getDate();
+    return [`${key}-01`, `${key}-${String(last).padStart(2, '0')}`];
+  }
+  if (t === 'quarterly') {
+    const [y, q] = key.split('-Q');
+    const sm = (Number(q) - 1) * 3 + 1;
+    const last = new Date(Number(y), sm + 2, 0).getDate();
+    return [`${y}-${String(sm).padStart(2, '0')}-01`, `${y}-${String(sm + 2).padStart(2, '0')}-${String(last).padStart(2, '0')}`];
+  }
+  return [`${key}-01-01`, `${key}-12-31`];
+}
+
 api.get('/reports', (req, res) => {
-  const { type, limit = 100 } = req.query;
-  let sql = 'SELECT id, report_type, period_key, title, source_count, generated_at FROM reports';
+  const { type, limit = 500 } = req.query;
+  let sql = 'SELECT id, report_type, period_key, title, source_count, generated_at, manual FROM reports';
   const args = [];
   if (type) { sql += ' WHERE report_type = ?'; args.push(type); }
   sql += ' ORDER BY period_key DESC LIMIT ?';
-  args.push(Number(limit) || 100);
-  res.json(db.prepare(sql).all(...args));
+  args.push(Number(limit) || 500);
+  const rows = db.prepare(sql).all(...args);
+  const projStmt = db.prepare(`
+    SELECT DISTINCT p.name FROM project_logs pl JOIN projects p ON p.id = pl.project_id
+    WHERE pl.log_date BETWEEN ? AND ? ORDER BY p.name
+  `);
+  res.json(rows.map(r => ({
+    ...r,
+    projects: projStmt.all(...reportRange(r.report_type, r.period_key)).map(x => x.name)
+  })));
 });
 
 api.get('/reports/:id', (req, res) => {

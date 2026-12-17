@@ -1,72 +1,79 @@
 <template>
   <div>
     <h1 class="page-title">报告中心</h1>
-    <p class="page-sub">打卡自动生成昨日日报；月报/季报/年报按周期聚合改动记录，模板可在下方调整</p>
-
-    <div class="card row-between">
-      <div>
-        <div style="font-weight:500;">每日打卡</div>
-        <div class="small muted">
-          {{ checkin.checkedToday ? `今日已打卡 · 连续 ${checkin.streak} 天` : '今日未打卡，打卡将生成/刷新昨日日报' }}
-        </div>
-      </div>
-      <button class="btn" :class="{ primary: !checkin.checkedToday }" :disabled="checkin.checkedToday" @click="doCheckin">
-        {{ checkin.checkedToday ? '今日已打卡' : '打卡生成昨日日报' }}
-      </button>
-    </div>
+    <p class="page-sub">报告按周期聚合改动记录；也可让 agent 按模板生成后直接提交</p>
 
     <div class="card">
-      <div style="display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap;">
-        <button v-for="t in typeTabs" :key="t.key" class="btn small" :class="{ primary: curType === t.key }" @click="curType = t.key">
-          {{ t.label }}
-        </button>
+      <div style="display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap;align-items:center;">
+        <div class="seg" style="margin-bottom:0;flex:0 0 auto;">
+          <button v-for="t in typeTabs" :key="t.key" class="seg-btn" :class="{ on: curType === t.key }"
+            style="padding:6px 16px;" @click="curType = t.key">{{ t.label }}</button>
+        </div>
+        <SelectMenu v-model="monthFilter" :options="monthOptions" placeholder="全部周期" style="width:150px;" />
         <div style="flex:1;"></div>
         <input type="date" v-model="genDate" style="width:150px;" />
         <button class="btn small primary" @click="generate">生成该日期所在{{ curLabel }}</button>
       </div>
 
-      <table v-if="reports.length" style="width:100%;border-collapse:collapse;">
+      <table v-if="filteredReports.length" class="rpt-table">
         <thead>
-          <tr class="small muted" style="text-align:left;">
-            <th style="padding:8px 6px;border-bottom:1px solid var(--border);">报告</th>
-            <th style="padding:8px 6px;border-bottom:1px solid var(--border);width:80px;">记录数</th>
-            <th style="padding:8px 6px;border-bottom:1px solid var(--border);width:150px;">生成时间</th>
-            <th style="padding:8px 6px;border-bottom:1px solid var(--border);width:180px;">操作</th>
+          <tr>
+            <th>报告</th>
+            <th style="width:30%;">涉及项目</th>
+            <th style="width:70px;">记录数</th>
+            <th style="width:150px;">生成时间</th>
+            <th style="width:150px;">操作</th>
           </tr>
         </thead>
         <tbody>
-          <tr v-for="r in reports" :key="r.id">
-            <td style="padding:9px 6px;border-bottom:1px solid var(--border);cursor:pointer;color:var(--primary);" @click="viewReport(r.id)">{{ r.title }}</td>
-            <td class="small muted" style="padding:9px 6px;border-bottom:1px solid var(--border);">{{ r.source_count }}</td>
-            <td class="small muted" style="padding:9px 6px;border-bottom:1px solid var(--border);">{{ r.generated_at }}</td>
-            <td style="padding:9px 6px;border-bottom:1px solid var(--border);">
-              <button class="btn small" @click="viewReport(r.id)">查看</button>
-              <button class="btn small" style="margin-left:6px;" @click="regenerate(r)">重新生成</button>
-              <button class="btn small danger" style="margin-left:6px;" @click="removeReport(r)">删除</button>
+          <tr v-for="r in pagedReports" :key="r.id" @click="viewReport(r.id)">
+            <td>
+              <span class="rpt-title">{{ r.title }}</span>
+              <span v-if="r.manual" class="small muted" style="margin-left:6px;">已编辑</span>
+            </td>
+            <td>
+              <div class="rpt-tags">
+                <span v-for="p in r.projects" :key="p" class="mini-tag">{{ p }}</span>
+                <span v-if="!r.projects.length" class="small muted">—</span>
+              </div>
+            </td>
+            <td class="small muted">{{ r.source_count }}</td>
+            <td class="small muted">{{ r.generated_at }}</td>
+            <td>
+              <button class="btn tiny" @click.stop="regenerate(r)">重新生成</button>
+              <button class="btn tiny danger" style="margin-left:6px;" @click.stop="removeReport(r)">删除</button>
             </td>
           </tr>
         </tbody>
       </table>
       <div v-else class="empty">该类型还没有报告，选择日期后点"生成"</div>
+
+      <div v-if="pageCount > 1" class="pager">
+        <button class="btn tiny" :disabled="page === 1" @click="page--">‹ 上一页</button>
+        <span class="small muted">{{ page }} / {{ pageCount }}</span>
+        <button class="btn tiny" :disabled="page >= pageCount" @click="page++">下一页 ›</button>
+      </div>
     </div>
 
     <!-- 报告详情 -->
-    <div v-if="detail" class="modal-mask" @click.self="detail = null">
-      <div class="modal" style="width:720px;">
-        <div class="row-between" style="margin-bottom:12px;">
-          <h3>{{ detail.title }}</h3>
-          <div>
-            <button v-if="!editing" class="btn small" @click="editing = true; editContent = detail.content;">编辑</button>
-            <button v-else class="btn small primary" @click="saveEdit">保存</button>
-            <button class="btn small" style="margin-left:6px;" @click="download">导出 md</button>
-            <button class="btn small" style="margin-left:6px;" @click="closeDetail">关闭</button>
+    <Transition name="fade">
+      <div v-if="detail" class="modal-mask" @click.self="detail = null">
+        <div class="modal pop" style="width:720px;">
+          <div class="row-between" style="margin-bottom:12px;">
+            <h3>{{ detail.title }}</h3>
+            <div>
+              <button v-if="!editing" class="btn small" @click="editing = true; editContent = detail.content;">编辑</button>
+              <button v-else class="btn small primary" @click="saveEdit">保存</button>
+              <button class="btn small" style="margin-left:6px;" @click="download">导出 md</button>
+              <button class="btn small" style="margin-left:6px;" @click="closeDetail">关闭</button>
+            </div>
           </div>
+          <textarea v-if="editing" v-model="editContent" rows="20" class="hide-sb" style="font-family:Consolas,monospace;font-size:13px;"></textarea>
+          <div v-else class="report-md hide-sb" style="max-height:60vh;overflow-y:auto;" v-html="rendered"></div>
+          <div class="small muted" style="margin-top:10px;" v-if="detail.manual">此报告经过手动编辑</div>
         </div>
-        <textarea v-if="editing" v-model="editContent" rows="20" style="font-family:Consolas,monospace;font-size:13px;"></textarea>
-        <div v-else class="report-md" v-html="rendered"></div>
-        <div class="small muted" style="margin-top:10px;" v-if="detail.manual">此报告经过手动编辑</div>
       </div>
-    </div>
+    </Transition>
 
     <!-- 模板 -->
     <div class="card">
@@ -74,8 +81,8 @@
         <div style="font-weight:500;">报告模板（占位符：&#123;&#123;date&#125;&#125; &#123;&#123;period&#125;&#125; &#123;&#123;count&#125;&#125; &#123;&#123;projectCount&#125;&#125; &#123;&#123;sections&#125;&#125; &#123;&#123;projectsOverview&#125;&#125;）</div>
         <button v-if="tplChanged" class="btn small primary" @click="saveTpl">保存模板</button>
       </div>
-      <SelectMenu v-model="tplId" :options="tplOptions" style="margin-bottom:10px;" @change="onTplChange" />
-      <textarea v-model="tplContent" rows="10" style="font-family:Consolas,monospace;font-size:13px;"></textarea>
+      <SelectMenu v-model="tplId" :options="tplOptions" @change="onTplChange" style="margin-bottom:10px;" />
+      <textarea v-model="tplContent" rows="10" class="hide-sb" style="font-family:Consolas,monospace;font-size:13px;"></textarea>
     </div>
   </div>
 </template>
@@ -95,7 +102,6 @@ const typeTabs = [
 ];
 const curType = ref('daily');
 const reports = ref([]);
-const checkin = ref({ checkedToday: false, streak: 0 });
 const genDate = ref(todayStr(-1));
 const detail = ref(null);
 const editing = ref(false);
@@ -104,16 +110,39 @@ const templates = ref([]);
 const tplId = ref(null);
 const tplContent = ref('');
 const tplChanged = ref(false);
+const monthFilter = ref(null);
+const page = ref(1);
+const PAGE_SIZE = 12;
 
 const curLabel = computed(() => typeTabs.find(t => t.key === curType.value)?.label || '');
 const rendered = computed(() => DOMPurify.sanitize(marked.parse(detail.value?.content || '')));
 const tplOptions = computed(() => templates.value.map(t => ({ value: t.id, label: `${t.name}（${typeLabel(t.report_type)}）` })));
 
-async function loadReports() {
-  reports.value = await api.get(`/api/reports?type=${curType.value}`);
+// 周期筛选选项：从当前类型的报告列表中提取前缀（日报/月报取 YYYY-MM）
+const monthOptions = computed(() => {
+  const keys = [...new Set(reports.value.map(r => periodPrefix(r.period_key)))];
+  return keys.map(k => ({ value: k, label: k }));
+});
+
+const filteredReports = computed(() => {
+  if (!monthFilter.value) return reports.value;
+  return reports.value.filter(r => r.period_key.startsWith(monthFilter.value));
+});
+
+const pageCount = computed(() => Math.max(1, Math.ceil(filteredReports.value.length / PAGE_SIZE)));
+const pagedReports = computed(() => {
+  const s = (page.value - 1) * PAGE_SIZE;
+  return filteredReports.value.slice(s, s + PAGE_SIZE);
+});
+
+function periodPrefix(key) {
+  return key.length > 7 ? key.slice(0, 7) : key;
 }
-async function loadCheckin() {
-  checkin.value = await api.get('/api/checkins');
+
+async function loadReports() {
+  reports.value = await api.get(`/api/reports?type=${curType.value}&limit=500`);
+  monthFilter.value = null;
+  page.value = 1;
 }
 async function loadTemplates() {
   templates.value = await api.get('/api/templates');
@@ -124,6 +153,7 @@ async function loadTemplates() {
 }
 
 watch(curType, loadReports);
+watch([monthFilter], () => { page.value = 1; });
 
 function typeLabel(t) {
   return { daily: '日报', monthly: '月报', quarterly: '季报', yearly: '年度' }[t] || t;
@@ -178,6 +208,7 @@ function closeDetail() {
 async function saveEdit() {
   detail.value = await api.put(`/api/reports/${detail.value.id}`, { content: editContent.value });
   editing.value = false;
+  await loadReports();
 }
 
 function download() {
@@ -189,11 +220,5 @@ function download() {
   URL.revokeObjectURL(a.href);
 }
 
-async function doCheckin() {
-  const r = await api.post('/api/checkin');
-  checkin.value = { checkedToday: true, streak: r.streak };
-  alert(`打卡成功，连续 ${r.streak} 天，昨日日报已生成`);
-}
-
-onMounted(() => { loadReports(); loadCheckin(); loadTemplates(); });
+onMounted(() => { loadReports(); loadTemplates(); });
 </script>
