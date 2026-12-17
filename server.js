@@ -1,0 +1,266 @@
+const express = require('express');
+const db = require('./src/db');
+const { generateReport, periodInfo, todayStr, checkinStreak } = require('./src/report');
+
+const app = express();
+app.use(express.json({ limit: '2mb' }));
+
+const api = express.Router();
+
+// ---------- 项目 ----------
+api.get('/projects', (req, res) => {
+  const projects = db.prepare(`
+    SELECT p.*,
+      (SELECT title FROM project_logs pl WHERE pl.project_id = p.id ORDER BY pl.log_date DESC, pl.id DESC LIMIT 1) AS latest_log_title,
+      (SELECT log_date FROM project_logs pl WHERE pl.project_id = p.id ORDER BY pl.log_date DESC, pl.id DESC LIMIT 1) AS latest_log_date,
+      (SELECT COUNT(*) FROM project_logs pl WHERE pl.project_id = p.id) AS log_count
+    FROM projects p ORDER BY p.sort, p.id
+  `).all();
+  res.json(projects);
+});
+
+api.post('/projects', (req, res) => {
+  const { name, description = '', status = '建设中', progress = 0 } = req.body || {};
+  if (!name || !name.trim()) return res.status(400).json({ error: '项目名称不能为空' });
+  const r = db.prepare('INSERT INTO projects (name, description, status, progress) VALUES (?, ?, ?, ?)')
+    .run(name.trim(), description, status, Math.max(0, Math.min(100, Number(progress) || 0)));
+  res.json(db.prepare('SELECT * FROM projects WHERE id = ?').get(r.lastInsertRowid));
+});
+
+function ensureProject(name, description = '', status = '建设中', progress = 0) {
+  let p = db.prepare('SELECT * FROM projects WHERE name = ?').get(name.trim());
+  if (!p) {
+    const r = db.prepare('INSERT INTO projects (name, description, status, progress) VALUES (?, ?, ?, ?)')
+      .run(name.trim(), description, status, Math.max(0, Math.min(100, Number(progress) || 0)));
+    p = db.prepare('SELECT * FROM projects WHERE id = ?').get(r.lastInsertRowid);
+  }
+  return p;
+}
+
+// 按名称注册项目：不存在则创建（agent 接入专用）
+api.post('/projects/ensure', (req, res) => {
+  const { name, description = '', status = '建设中', progress = 0 } = req.body || {};
+  if (!name || !name.trim()) return res.status(400).json({ error: '项目名称不能为空' });
+  res.json(ensureProject(name, description, status, progress));
+});
+
+api.put('/projects/:id', (req, res) => {
+  const p = db.prepare('SELECT * FROM projects WHERE id = ?').get(req.params.id);
+  if (!p) return res.status(404).json({ error: '项目不存在' });
+  const b = req.body || {};
+  const next = {
+    name: b.name !== undefined ? b.name : p.name,
+    description: b.description !== undefined ? b.description : p.description,
+    status: b.status !== undefined ? b.status : p.status,
+    progress: b.progress !== undefined ? Math.max(0, Math.min(100, Number(b.progress) || 0)) : p.progress,
+    sort: b.sort !== undefined ? b.sort : p.sort
+  };
+  db.prepare(`UPDATE projects SET name = ?, description = ?, status = ?, progress = ?, sort = ?, updated_at = datetime('now','localtime') WHERE id = ?`)
+    .run(next.name, next.description, next.status, next.progress, next.sort, p.id);
+  res.json(db.prepare('SELECT * FROM projects WHERE id = ?').get(p.id));
+});
+
+api.delete('/projects/:id', (req, res) => {
+  db.prepare('DELETE FROM projects WHERE id = ?').run(req.params.id);
+  res.json({ ok: true });
+});
+
+// ---------- 改动记录 ----------
+api.get('/logs', (req, res) => {
+  const { project_id, start, end, limit = 500 } = req.query;
+  let sql = `SELECT pl.*, p.name AS project_name FROM project_logs pl JOIN projects p ON p.id = pl.project_id WHERE 1=1`;
+  const args = [];
+  if (project_id) { sql += ' AND pl.project_id = ?'; args.push(project_id); }
+  if (start) { sql += ' AND pl.log_date >= ?'; args.push(start); }
+  if (end) { sql += ' AND pl.log_date <= ?'; args.push(end); }
+  sql += ' ORDER BY pl.log_date DESC, pl.id DESC LIMIT ?';
+  args.push(Number(limit) || 500);
+  res.json(db.prepare(sql).all(...args));
+});
+
+api.post('/logs', (req, res) => {
+  const { project_id, log_date, type = '功能建设', title, content = '' } = req.body || {};
+  if (!project_id) return res.status(400).json({ error: '缺少项目' });
+  if (!title || !title.trim()) return res.status(400).json({ error: '记录标题不能为空' });
+  const date = log_date || todayStr();
+  const r = db.prepare('INSERT INTO project_logs (project_id, log_date, type, title, content) VALUES (?, ?, ?, ?, ?)')
+    .run(project_id, date, type, title.trim(), content);
+  res.json(db.prepare('SELECT * FROM project_logs WHERE id = ?').get(r.lastInsertRowid));
+});
+
+// 批量写入改动记录，支持 project_name 自动注册（agent 接入专用）
+api.post('/logs/bulk', (req, res) => {
+  const logs = (req.body || {}).logs;
+  if (!Array.isArray(logs) || logs.length === 0) return res.status(400).json({ error: 'logs 数组不能为空' });
+  const results = [];
+  let inserted = 0;
+  for (const l of logs) {
+    try {
+      let pid = l.project_id;
+      if (!pid && l.project_name) pid = ensureProject(l.project_name).id;
+      if (!pid || !l.title || !String(l.title).trim()) { results.push({ ok: false, error: '缺少项目或标题', input: l }); continue; }
+      const r = db.prepare('INSERT INTO project_logs (project_id, log_date, type, title, content) VALUES (?, ?, ?, ?, ?)')
+        .run(pid, l.log_date || todayStr(), l.type || '功能建设', String(l.title).trim(), l.content || '');
+      results.push({ ok: true, id: r.lastInsertRowid });
+      inserted++;
+    } catch (e) {
+      results.push({ ok: false, error: e.message, input: l });
+    }
+  }
+  res.json({ inserted, results });
+});
+
+api.put('/logs/:id', (req, res) => {
+  const row = db.prepare('SELECT * FROM project_logs WHERE id = ?').get(req.params.id);
+  if (!row) return res.status(404).json({ error: '记录不存在' });
+  const b = req.body || {};
+  db.prepare('UPDATE project_logs SET log_date = ?, type = ?, title = ?, content = ? WHERE id = ?')
+    .run(b.log_date ?? row.log_date, b.type ?? row.type, b.title ?? row.title, b.content ?? row.content, row.id);
+  res.json(db.prepare('SELECT * FROM project_logs WHERE id = ?').get(row.id));
+});
+
+api.delete('/logs/:id', (req, res) => {
+  db.prepare('DELETE FROM project_logs WHERE id = ?').run(req.params.id);
+  res.json({ ok: true });
+});
+
+// ---------- 报告 ----------
+api.get('/reports', (req, res) => {
+  const { type, limit = 100 } = req.query;
+  let sql = 'SELECT id, report_type, period_key, title, source_count, generated_at FROM reports';
+  const args = [];
+  if (type) { sql += ' WHERE report_type = ?'; args.push(type); }
+  sql += ' ORDER BY period_key DESC LIMIT ?';
+  args.push(Number(limit) || 100);
+  res.json(db.prepare(sql).all(...args));
+});
+
+api.get('/reports/:id', (req, res) => {
+  const row = db.prepare('SELECT * FROM reports WHERE id = ?').get(req.params.id);
+  if (!row) return res.status(404).json({ error: '报告不存在' });
+  res.json(row);
+});
+
+api.put('/reports/:id', (req, res) => {
+  const row = db.prepare('SELECT * FROM reports WHERE id = ?').get(req.params.id);
+  if (!row) return res.status(404).json({ error: '报告不存在' });
+  db.prepare(`UPDATE reports SET content = ?, manual = 1 WHERE id = ?`).run((req.body || {}).content ?? row.content, row.id);
+  res.json(db.prepare('SELECT * FROM reports WHERE id = ?').get(row.id));
+});
+
+api.delete('/reports/:id', (req, res) => {
+  db.prepare('DELETE FROM reports WHERE id = ?').run(req.params.id);
+  res.json({ ok: true });
+});
+
+// agent/用户直接提交报告内容（按类型+周期 upsert）
+api.post('/reports', (req, res) => {
+  const { report_type, date, period_key, title, content } = req.body || {};
+  if (!['daily', 'monthly', 'quarterly', 'yearly'].includes(report_type)) {
+    return res.status(400).json({ error: '报告类型不合法' });
+  }
+  if (!content || !String(content).trim()) return res.status(400).json({ error: '报告内容不能为空' });
+  let refDate = date;
+  if (!refDate && period_key) {
+    if (report_type === 'daily') refDate = period_key;
+    else if (report_type === 'monthly') refDate = `${period_key}-15`;
+    else if (report_type === 'quarterly') {
+      const m = (Number(period_key.split('-Q')[1]) - 1) * 3 + 2;
+      refDate = `${period_key.split('-Q')[0]}-${String(m).padStart(2, '0')}-15`;
+    } else refDate = `${period_key}-06-15`;
+  }
+  if (!refDate) refDate = todayStr();
+  const info = periodInfo(report_type, refDate);
+  db.prepare(`
+    INSERT INTO reports (report_type, period_key, title, content, source_count, manual)
+    VALUES (?, ?, ?, ?, ?, 1)
+    ON CONFLICT(report_type, period_key)
+    DO UPDATE SET title = excluded.title, content = excluded.content, manual = 1,
+                  generated_at = datetime('now','localtime')
+  `).run(report_type, info.key, title || info.title, String(content).trim());
+  res.json(db.prepare('SELECT * FROM reports WHERE report_type = ? AND period_key = ?').get(report_type, info.key));
+});
+
+api.post('/reports/generate', (req, res) => {
+  const { type = 'daily', date } = req.body || {};
+  if (!['daily', 'monthly', 'quarterly', 'yearly'].includes(type)) {
+    return res.status(400).json({ error: '报告类型不合法' });
+  }
+  const refDate = date || todayStr();
+  try {
+    res.json(generateReport(type, refDate, 1));
+  } catch (e) {
+    res.status(400).json({ error: e.message });
+  }
+});
+
+api.get('/templates', (req, res) => {
+  let sql = 'SELECT id, name, report_type, content, is_default, updated_at FROM report_templates';
+  const args = [];
+  if (req.query.type) { sql += ' WHERE report_type = ?'; args.push(req.query.type); }
+  sql += ' ORDER BY report_type, is_default DESC, id';
+  res.json(db.prepare(sql).all(...args));
+});
+
+api.put('/templates/:id', (req, res) => {
+  const row = db.prepare('SELECT * FROM report_templates WHERE id = ?').get(req.params.id);
+  if (!row) return res.status(404).json({ error: '模板不存在' });
+  const content = (req.body || {}).content;
+  if (typeof content !== 'string' || !content.trim()) return res.status(400).json({ error: '模板内容不能为空' });
+  db.prepare(`UPDATE report_templates SET content = ?, updated_at = datetime('now','localtime') WHERE id = ?`).run(content, row.id);
+  res.json(db.prepare('SELECT * FROM report_templates WHERE id = ?').get(row.id));
+});
+
+// ---------- 打卡 ----------
+api.get('/checkins', (req, res) => {
+  const today = db.prepare('SELECT 1 AS x FROM checkins WHERE checkin_date = ?').get(todayStr());
+  const recent = db.prepare('SELECT checkin_date FROM checkins ORDER BY checkin_date DESC LIMIT 30').all();
+  res.json({ checkedToday: !!today, streak: checkinStreak(), recent: recent.map(r => r.checkin_date) });
+});
+
+api.post('/checkin', (req, res) => {
+  const today = todayStr();
+  const yesterday = new Date(); yesterday.setDate(yesterday.getDate() - 1);
+  const yester = todayStr(yesterday);
+  const inserted = db.prepare('INSERT OR IGNORE INTO checkins (checkin_date) VALUES (?)').run(today);
+  let report = db.prepare('SELECT * FROM reports WHERE report_type = ? AND period_key = ?').get('daily', yester);
+  if (!report || !report.source_count && report.content) {
+    // 打卡时生成/刷新前一天日报（若未手动编辑过则刷新）
+    report = generateReport('daily', yester, 0);
+  }
+  res.json({
+    checkedToday: true,
+    firstTime: inserted.changes > 0,
+    streak: checkinStreak(),
+    yesterdayReport: report
+  });
+});
+
+// ---------- 概览统计 ----------
+api.get('/stats/overview', (req, res) => {
+  const projectCount = db.prepare('SELECT COUNT(*) AS c FROM projects').get().c;
+  const buildingCount = db.prepare(`SELECT COUNT(*) AS c FROM projects WHERE status = '建设中'`).get().c;
+  const logCount = db.prepare('SELECT COUNT(*) AS c FROM project_logs').get().c;
+  const monthLogs = db.prepare(`SELECT COUNT(*) AS c FROM project_logs WHERE log_date >= date('now','localtime','start of month')`).get().c;
+  const reportCount = db.prepare('SELECT COUNT(*) AS c FROM reports').get().c;
+  const week = db.prepare(`
+    SELECT log_date AS d, COUNT(*) AS c FROM project_logs
+    WHERE log_date >= date('now','localtime','-6 days') GROUP BY log_date ORDER BY d
+  `).all();
+  res.json({ projectCount, buildingCount, logCount, monthLogs, reportCount, week });
+});
+
+app.use('/api', api);
+
+// ---------- 静态托管 ----------
+const path = require('path');
+const dist = path.join(__dirname, 'web', 'dist');
+app.use(express.static(dist));
+app.get(/^\/(?!api\/).*/, (req, res) => {
+  res.sendFile(path.join(dist, 'index.html'));
+});
+
+const PORT = process.env.PORT || 5175;
+app.listen(PORT, () => {
+  console.log(`个人工作台已启动: http://localhost:${PORT}`);
+});

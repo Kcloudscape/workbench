@@ -1,0 +1,26 @@
+# 依赖
+node_modules/
+web/node_modules/
+
+# 构建产物
+web/dist/
+
+# 数据库（本地数据不进仓库）
+data/
+*.db
+*.db-wal
+*.db-shm
+
+# 项目工作区：实际项目内容不提交，仅保留接入说明文档
+projects/*
+!projects/AGENTS.md
+!projects/README.md
+
+# 运行与临时文件
+*.log
+.env
+.DS_Store
+Thumbs.db
+
+# WorkBuddy 工作区数据（含私人信息，开源仓库不提交）
+.workbuddy/

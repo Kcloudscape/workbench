@@ -1,0 +1,194 @@
+const path = require('path');
+const fs = require('fs');
+const { DatabaseSync } = require('node:sqlite');
+
+const DATA_DIR = path.join(__dirname, 'data');
+if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+
+const db = new DatabaseSync(path.join(DATA_DIR, 'workbench.db'));
+db.exec('PRAGMA journal_mode = WAL;');
+db.exec('PRAGMA foreign_keys = ON;');
+
+db.exec(`
+CREATE TABLE IF NOT EXISTS projects (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  description TEXT DEFAULT '',
+  status TEXT DEFAULT '建设中',
+  progress INTEGER DEFAULT 0,
+  sort INTEGER DEFAULT 0,
+  created_at TEXT DEFAULT (datetime('now','localtime')),
+  updated_at TEXT DEFAULT (datetime('now','localtime'))
+);
+
+CREATE TABLE IF NOT EXISTS project_logs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  log_date TEXT NOT NULL,
+  type TEXT DEFAULT '功能建设',
+  title TEXT NOT NULL,
+  content TEXT DEFAULT '',
+  created_at TEXT DEFAULT (datetime('now','localtime'))
+);
+
+CREATE TABLE IF NOT EXISTS report_templates (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  report_type TEXT NOT NULL,
+  content TEXT NOT NULL,
+  is_default INTEGER DEFAULT 0,
+  updated_at TEXT DEFAULT (datetime('now','localtime'))
+);
+
+CREATE TABLE IF NOT EXISTS reports (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  report_type TEXT NOT NULL,
+  period_key TEXT NOT NULL,
+  title TEXT NOT NULL,
+  content TEXT NOT NULL,
+  source_count INTEGER DEFAULT 0,
+  manual INTEGER DEFAULT 0,
+  generated_at TEXT DEFAULT (datetime('now','localtime')),
+  UNIQUE(report_type, period_key)
+);
+
+CREATE TABLE IF NOT EXISTS checkins (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  checkin_date TEXT NOT NULL UNIQUE,
+  created_at TEXT DEFAULT (datetime('now','localtime'))
+);
+
+CREATE TABLE IF NOT EXISTS notes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  content TEXT NOT NULL,
+  pinned INTEGER DEFAULT 0,
+  created_at TEXT DEFAULT (datetime('now','localtime')),
+  updated_at TEXT DEFAULT (datetime('now','localtime'))
+);
+
+CREATE TABLE IF NOT EXISTS novels (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  title TEXT NOT NULL,
+  author TEXT DEFAULT '',
+  file_path TEXT NOT NULL,
+  progress_chapter INTEGER DEFAULT 0,
+  progress_offset REAL DEFAULT 0,
+  created_at TEXT DEFAULT (datetime('now','localtime'))
+);
+
+CREATE TABLE IF NOT EXISTS music_tracks (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  title TEXT NOT NULL,
+  artist TEXT DEFAULT '',
+  album TEXT DEFAULT '',
+  file_path TEXT NOT NULL,
+  duration REAL DEFAULT 0,
+  created_at TEXT DEFAULT (datetime('now','localtime'))
+);
+
+CREATE TABLE IF NOT EXISTS news_items (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  source TEXT DEFAULT '',
+  category TEXT DEFAULT '综合',
+  title TEXT NOT NULL,
+  url TEXT NOT NULL,
+  summary TEXT DEFAULT '',
+  published_at TEXT,
+  fetched_at TEXT DEFAULT (datetime('now','localtime'))
+);
+
+CREATE TABLE IF NOT EXISTS ai_activities (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  platform TEXT NOT NULL,
+  title TEXT NOT NULL,
+  url TEXT DEFAULT '',
+  reward TEXT DEFAULT '',
+  start_date TEXT,
+  end_date TEXT,
+  fetched_at TEXT DEFAULT (datetime('now','localtime'))
+);
+
+CREATE TABLE IF NOT EXISTS ai_checkins (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  platform TEXT NOT NULL,
+  checkin_date TEXT NOT NULL,
+  note TEXT DEFAULT '',
+  UNIQUE(platform, checkin_date)
+);
+
+CREATE INDEX IF NOT EXISTS idx_logs_date ON project_logs(log_date);
+CREATE INDEX IF NOT EXISTS idx_logs_project ON project_logs(project_id);
+CREATE INDEX IF NOT EXISTS idx_reports_period ON reports(report_type, period_key);
+CREATE INDEX IF NOT EXISTS idx_news_published ON news_items(published_at);
+`);
+
+const defaultTemplates = [
+  {
+    name: '默认日报模板', report_type: 'daily', is_default: 1,
+    content: `# 工作日报 · {{date}}
+
+## 今日概况
+
+- 改动记录：{{count}} 条
+- 涉及项目：{{projectCount}} 个
+
+{{sections}}
+
+## 项目当前状态
+
+{{projectsOverview}}
+
+---
+> 本日报由工作台根据改动记录自动生成。`
+  },
+  {
+    name: '默认月报模板', report_type: 'monthly', is_default: 1,
+    content: `# 工作月报 · {{period}}
+
+## 本月概况
+
+- 改动记录：{{count}} 条
+- 涉及项目：{{projectCount}} 个
+
+{{sections}}
+
+---
+> 本月报由工作台根据改动记录自动生成。`
+  },
+  {
+    name: '默认季报模板', report_type: 'quarterly', is_default: 1,
+    content: `# 工作季报 · {{period}}
+
+## 本季概况
+
+- 改动记录：{{count}} 条
+- 涉及项目：{{projectCount}} 个
+
+{{sections}}
+
+---
+> 本季报由工作台根据改动记录自动生成。`
+  },
+  {
+    name: '默认年度汇总模板', report_type: 'yearly', is_default: 1,
+    content: `# 年度工作汇总 · {{period}}
+
+## 本年概况
+
+- 改动记录：{{count}} 条
+- 涉及项目：{{projectCount}} 个
+
+{{sections}}
+
+---
+> 本汇总由工作台根据改动记录自动生成。`
+  }
+];
+
+const tplCount = db.prepare('SELECT COUNT(*) AS c FROM report_templates').get();
+if (tplCount.c === 0) {
+  const ins = db.prepare('INSERT INTO report_templates (name, report_type, content, is_default) VALUES (?, ?, ?, ?)');
+  for (const t of defaultTemplates) ins.run(t.name, t.report_type, t.content, t.is_default);
+}
+
+module.exports = db;

@@ -1,0 +1,16 @@
+{
+  "name": "personal-workbench",
+  "version": "0.1.0",
+  "private": true,
+  "description": "个人工作台：项目驾驶舱 / 报告中心 / 书房 / 小说架 / 音乐台 / 新闻快报 / AI活动雷达 / 备忘分析",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev:server": "node server.js",
+    "dev:web": "npm run dev --prefix web",
+    "build:web": "npm run build --prefix web"
+  },
+  "dependencies": {
+    "express": "^4.21.2"
+  }
+}
