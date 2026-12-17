@@ -964,9 +964,7 @@ th { color: var(--ink-faint); font-weight: 500; }
 .dp-trigger .sm-arrow { flex-shrink: 0; }
 
 .dp-panel {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
+  position: fixed;
   width: 288px;
   background: var(--surface-raised);
   backdrop-filter: blur(28px) saturate(1.2);
@@ -975,7 +973,7 @@ th { color: var(--ink-faint); font-weight: 500; }
   border-radius: var(--radius-m);
   box-shadow: var(--shadow-2);
   padding: 12px;
-  z-index: 130;
+  z-index: 300;
 }
 
 .dp-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }

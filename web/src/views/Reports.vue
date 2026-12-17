@@ -10,7 +10,7 @@
             style="padding:6px 16px;" @click="curType = t.key">{{ t.label }}</button>
         </div>
         <DatePicker v-model="genDate" :marked="markedDates" :max="todayStr()" style="width:170px;" @change="onDatePick" />
-        <button v-if="monthFilter" class="chip-clear" @click="monthFilter = null">已筛选 {{ monthFilter }} ✕</button>
+        <button v-if="filterKey" class="chip-clear" @click="filterKey = null">已筛选 {{ filterKey }} ✕</button>
         <div style="flex:1;"></div>
         <button class="btn small primary" @click="generate">生成该日期所在{{ curLabel }}</button>
       </div>
@@ -20,9 +20,9 @@
           <tr>
             <th>报告</th>
             <th style="width:20%;">涉及项目</th>
-            <th style="width:150px;">记录数</th>
-            <th style="width:240px;">生成时间</th>
-            <th style="width:210px;">操作</th>
+            <th style="width:120px;">记录数</th>
+            <th style="width:210px;">生成时间</th>
+            <th style="width:200px;">操作</th>
           </tr>
         </thead>
         <tbody>
@@ -46,7 +46,7 @@
           </tr>
         </tbody>
       </table>
-      <div v-else class="empty">该类型还没有报告，选择日期后点"生成"</div>
+      <div v-else class="empty">{{ filterKey ? '所选周期还没有报告，点右侧"生成"创建' : '该类型还没有报告，选择日期后点"生成"' }}</div>
 
       <div v-if="pageCount > 1" class="pager">
         <button class="btn tiny" :disabled="page === 1" @click="page--">‹ 上一页</button>
@@ -111,7 +111,7 @@ const templates = ref([]);
 const tplId = ref(null);
 const tplContent = ref('');
 const tplChanged = ref(false);
-const monthFilter = ref(null);
+const filterKey = ref(null);
 const page = ref(1);
 const PAGE_SIZE = 12;
 
@@ -124,15 +124,23 @@ const markedDates = computed(() =>
   curType.value === 'daily' ? reports.value.map(r => r.period_key) : []
 );
 
-// 选日期 → 自动筛选到该日期所在月份（筛选与生成共用同一个选择器）
+// 选日期 → 精确筛选到对应周期：日报到日、月报到月、季报/年报到对应周期
 function onDatePick(v) {
-  monthFilter.value = v ? v.slice(0, 7) : null;
+  filterKey.value = v ? periodKeyFor(v, curType.value) : null;
   page.value = 1;
 }
 
+function periodKeyFor(date, type) {
+  const [y, m] = date.split('-').map(Number);
+  if (type === 'daily') return date;
+  if (type === 'monthly') return `${y}-${String(m).padStart(2, '0')}`;
+  if (type === 'quarterly') return `${y}-Q${Math.floor((m - 1) / 3) + 1}`;
+  return `${y}`;
+}
+
 const filteredReports = computed(() => {
-  if (!monthFilter.value) return reports.value;
-  return reports.value.filter(r => r.period_key.startsWith(monthFilter.value));
+  if (!filterKey.value) return reports.value;
+  return reports.value.filter(r => r.period_key === filterKey.value);
 });
 
 const pageCount = computed(() => Math.max(1, Math.ceil(filteredReports.value.length / PAGE_SIZE)));
@@ -143,7 +151,7 @@ const pagedReports = computed(() => {
 
 async function loadReports() {
   reports.value = await api.get(`/api/reports?type=${curType.value}&limit=500`);
-  monthFilter.value = null;
+  filterKey.value = null;
   page.value = 1;
 }
 async function loadTemplates() {
@@ -155,7 +163,7 @@ async function loadTemplates() {
 }
 
 watch(curType, loadReports);
-watch([monthFilter], () => { page.value = 1; });
+watch(filterKey, () => { page.value = 1; });
 
 function typeLabel(t) {
   return { daily: '日报', monthly: '月报', quarterly: '季报', yearly: '年度' }[t] || t;
