@@ -67,13 +67,13 @@ CREATE TABLE IF NOT EXISTS notes (
   updated_at TEXT DEFAULT (datetime('now','localtime'))
 );
 
-CREATE TABLE IF NOT EXISTS analyses (
+CREATE TABLE IF NOT EXISTS ai_platforms (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  title TEXT NOT NULL,
-  tag TEXT DEFAULT '综合',
-  content TEXT NOT NULL,
-  created_at TEXT DEFAULT (datetime('now','localtime')),
-  updated_at TEXT DEFAULT (datetime('now','localtime'))
+  name TEXT NOT NULL UNIQUE,
+  url TEXT DEFAULT '',
+  checkin_url TEXT DEFAULT '',
+  color TEXT DEFAULT 'blue',
+  sort INTEGER DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS novels (
@@ -132,8 +132,18 @@ CREATE INDEX IF NOT EXISTS idx_reports_period ON reports(report_type, period_key
 CREATE INDEX IF NOT EXISTS idx_news_published ON news_items(published_at);
 `);
 
-// 旧库迁移：notes 补 color 列
+// 旧库迁移：notes 补 color 列；清理已下线的 analyses 表
 try { db.exec("ALTER TABLE notes ADD COLUMN color TEXT DEFAULT ''"); } catch (e) { /* 列已存在 */ }
+try { db.exec('DROP TABLE IF EXISTS analyses'); } catch (e) { /* 忽略 */ }
+
+// 预置 AI 平台
+const platCount = db.prepare('SELECT COUNT(*) AS c FROM ai_platforms').get();
+if (platCount.c === 0) {
+  const ins = db.prepare('INSERT INTO ai_platforms (name, url, checkin_url, color, sort) VALUES (?, ?, ?, ?, ?)');
+  ins.run('豆包', 'https://www.doubao.com', 'https://www.doubao.com/chat/', 'blue', 0);
+  ins.run('Trae', 'https://www.trae.com.cn', 'https://www.trae.com.cn/', 'green', 1);
+  ins.run('WorkBuddy', 'https://www.workbuddy.cn', 'https://www.workbuddy.cn/', 'amber', 2);
+}
 
 const defaultTemplates = [
   {

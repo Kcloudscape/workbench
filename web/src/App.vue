@@ -76,7 +76,7 @@ import { ref, reactive, computed, watch, onMounted } from 'vue';
 const modules = [
   { path: '/', title: '项目空间', label: '项目', icon: '项' },
   { path: '/reports', title: '报告中心', label: '报告', icon: '报' },
-  { path: '/notes', title: '备忘与分析', label: '备忘', icon: '备' },
+  { path: '/notes', title: '备忘便签', label: '备忘', icon: '备' },
   { path: '/ai-radar', title: 'AI 活动雷达', label: '雷达', icon: 'AI' }
 ];
 

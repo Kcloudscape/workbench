@@ -45,17 +45,18 @@
 | GET | `/reports?type=daily` | 报告列表 |
 | POST | `/reports/generate` | 让工作台服务端按模板自动聚合生成（不想自己组装时用）。body: `{ "type": "daily", "date": "2026-12-16" }` |
 
-### 分析报告（备忘与分析页展示）
+### AI 活动雷达（活动聚合）
 
-当用户要求你做项目复盘、数据分析、趋势总结时，把产出的 Markdown 分析提交到工作台：
+当用户让你关注/整理 AI 平台活动（免费积分、token 额度、限时活动等）时，提交到工作台的 AI 活动雷达页：
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| POST | `/analyses` | 提交分析。body: `{ "title": "gzlsn 12月项目复盘", "tag": "项目复盘", "content": "完整 Markdown 正文" }` |
-| GET | `/analyses` | 分析列表；`GET /analyses/:id` 取正文 |
-| PUT | `/analyses/:id` | 更新已有分析 |
+| POST | `/ai/activities` | 提交活动。body: `{ "platform": "豆包", "title": "12月签到送积分", "url": "活动链接", "reward": "奖励描述", "end_date": "2026-12-31" }` |
+| GET | `/ai/activities` | 活动列表 |
+| PUT | `/ai/activities/:id` | 更新活动信息 |
+| DELETE | `/ai/activities/:id` | 删除已过期/失效的活动 |
 
-`tag` 建议：`项目复盘` / `数据分析` / `趋势总结` / `综合`。同一主题更新时先 GET 查找是否已有，有则 PUT 覆盖，避免堆积重复分析。
+`platform` 需与平台卡片的名称一致（可用 `GET /ai/platforms` 查看已有平台）。
 
 ### 模板占位符（服务端自动生成时使用）
 

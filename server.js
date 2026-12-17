@@ -289,37 +289,93 @@ api.delete('/notes/:id', (req, res) => {
   res.json({ ok: true });
 });
 
-// ---------- 分析报告（手动或 agent 提交，Markdown） ----------
-api.get('/analyses', (req, res) => {
-  res.json(db.prepare('SELECT id, title, tag, created_at, updated_at FROM analyses ORDER BY updated_at DESC').all());
+// ---------- AI 活动雷达 ----------
+api.get('/ai/platforms', (req, res) => {
+  const today = todayStr();
+  const platforms = db.prepare('SELECT * FROM ai_platforms ORDER BY sort, id').all();
+  const stmt = db.prepare(`SELECT checkin_date FROM ai_checkins WHERE platform = ? ORDER BY checkin_date DESC`);
+  res.json(platforms.map(p => {
+    const dates = stmt.all(p.name).map(r => r.checkin_date);
+    // 连续签到：若今天未签，从昨天往前数
+    const set = new Set(dates);
+    const d = new Date();
+    if (!set.has(today)) { d.setDate(d.getDate() - 1); }
+    let streak = 0;
+    for (;;) {
+      const key = todayStr(d);
+      if (!set.has(key)) break;
+      streak++;
+      d.setDate(d.getDate() - 1);
+    }
+    return { ...p, total: dates.length, todayChecked: set.has(today), streak, recent: dates };
+  }));
 });
 
-api.get('/analyses/:id', (req, res) => {
-  const row = db.prepare('SELECT * FROM analyses WHERE id = ?').get(req.params.id);
-  if (!row) return res.status(404).json({ error: '分析不存在' });
-  res.json(row);
+api.post('/ai/platforms', (req, res) => {
+  const { name, url = '', checkin_url = '', color = 'blue' } = req.body || {};
+  if (!name || !name.trim()) return res.status(400).json({ error: '平台名称不能为空' });
+  const r = db.prepare('INSERT INTO ai_platforms (name, url, checkin_url, color) VALUES (?, ?, ?, ?)')
+    .run(name.trim(), url, checkin_url, color);
+  res.json(db.prepare('SELECT * FROM ai_platforms WHERE id = ?').get(r.lastInsertRowid));
 });
 
-api.post('/analyses', (req, res) => {
-  const { title, tag = '综合', content } = req.body || {};
-  if (!title || !String(title).trim()) return res.status(400).json({ error: '标题不能为空' });
-  if (!content || !String(content).trim()) return res.status(400).json({ error: '分析内容不能为空' });
-  const r = db.prepare('INSERT INTO analyses (title, tag, content) VALUES (?, ?, ?)')
-    .run(String(title).trim(), String(tag).trim(), String(content).trim());
-  res.json(db.prepare('SELECT * FROM analyses WHERE id = ?').get(r.lastInsertRowid));
-});
-
-api.put('/analyses/:id', (req, res) => {
-  const row = db.prepare('SELECT * FROM analyses WHERE id = ?').get(req.params.id);
-  if (!row) return res.status(404).json({ error: '分析不存在' });
+api.put('/ai/platforms/:id', (req, res) => {
+  const row = db.prepare('SELECT * FROM ai_platforms WHERE id = ?').get(req.params.id);
+  if (!row) return res.status(404).json({ error: '平台不存在' });
   const b = req.body || {};
-  db.prepare("UPDATE analyses SET title = ?, tag = ?, content = ?, updated_at = datetime('now','localtime') WHERE id = ?")
-    .run(b.title ?? row.title, b.tag ?? row.tag, b.content ?? row.content, row.id);
-  res.json(db.prepare('SELECT * FROM analyses WHERE id = ?').get(row.id));
+  db.prepare('UPDATE ai_platforms SET name = ?, url = ?, checkin_url = ?, color = ? WHERE id = ?')
+    .run(b.name ?? row.name, b.url ?? row.url, b.checkin_url ?? row.checkin_url, b.color ?? row.color, row.id);
+  res.json(db.prepare('SELECT * FROM ai_platforms WHERE id = ?').get(row.id));
 });
 
-api.delete('/analyses/:id', (req, res) => {
-  db.prepare('DELETE FROM analyses WHERE id = ?').run(req.params.id);
+api.delete('/ai/platforms/:id', (req, res) => {
+  const row = db.prepare('SELECT * FROM ai_platforms WHERE id = ?').get(req.params.id);
+  if (row) db.prepare('DELETE FROM ai_checkins WHERE platform = ?').run(row.name);
+  db.prepare('DELETE FROM ai_platforms WHERE id = ?').run(req.params.id);
+  res.json({ ok: true });
+});
+
+api.post('/ai/checkin', (req, res) => {
+  const p = db.prepare('SELECT * FROM ai_platforms WHERE id = ?').get((req.body || {}).id);
+  if (!p) return res.status(404).json({ error: '平台不存在' });
+  const inserted = db.prepare('INSERT OR IGNORE INTO ai_checkins (platform, checkin_date) VALUES (?, ?)')
+    .run(p.name, todayStr());
+  const dates = db.prepare('SELECT checkin_date FROM ai_checkins WHERE platform = ? ORDER BY checkin_date DESC').all(p.name).map(r => r.checkin_date);
+  const set = new Set(dates);
+  const d = new Date();
+  let streak = 0;
+  for (;;) {
+    const key = todayStr(d);
+    if (!set.has(key)) break;
+    streak++;
+    d.setDate(d.getDate() - 1);
+  }
+  res.json({ firstTime: inserted.changes > 0, todayChecked: true, streak, total: dates.length });
+});
+
+api.get('/ai/activities', (req, res) => {
+  res.json(db.prepare('SELECT * FROM ai_activities ORDER BY (end_date IS NULL), end_date, id DESC').all());
+});
+
+api.post('/ai/activities', (req, res) => {
+  const { platform, title, url = '', reward = '', start_date = null, end_date = null } = req.body || {};
+  if (!title || !String(title).trim()) return res.status(400).json({ error: '活动标题不能为空' });
+  const r = db.prepare('INSERT INTO ai_activities (platform, title, url, reward, start_date, end_date) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(String(platform || '').trim(), String(title).trim(), url, reward, start_date, end_date);
+  res.json(db.prepare('SELECT * FROM ai_activities WHERE id = ?').get(r.lastInsertRowid));
+});
+
+api.put('/ai/activities/:id', (req, res) => {
+  const row = db.prepare('SELECT * FROM ai_activities WHERE id = ?').get(req.params.id);
+  if (!row) return res.status(404).json({ error: '活动不存在' });
+  const b = req.body || {};
+  db.prepare('UPDATE ai_activities SET platform = ?, title = ?, url = ?, reward = ?, start_date = ?, end_date = ? WHERE id = ?')
+    .run(b.platform ?? row.platform, b.title ?? row.title, b.url ?? row.url, b.reward ?? row.reward, b.start_date ?? row.start_date, b.end_date ?? row.end_date, row.id);
+  res.json(db.prepare('SELECT * FROM ai_activities WHERE id = ?').get(row.id));
+});
+
+api.delete('/ai/activities/:id', (req, res) => {
+  db.prepare('DELETE FROM ai_activities WHERE id = ?').run(req.params.id);
   res.json({ ok: true });
 });
 
