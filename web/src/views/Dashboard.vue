@@ -1,6 +1,6 @@
 <template>
   <div>
-    <div class="row-between" style="margin-bottom:16px;">
+    <div class="row-between page-head">
       <div>
         <h1 class="page-title">项目驾驶舱</h1>
         <p class="page-sub">你负责的项目与当前进度，改动记录按日期沉淀</p>
@@ -8,28 +8,32 @@
       <button class="btn primary" @click="openProjectModal()">+ 新建项目</button>
     </div>
 
-    <div class="card" style="display:flex;gap:24px;flex-wrap:wrap;align-items:center;">
-      <div class="row-between" style="flex:1;min-width:220px;">
-        <div>
-          <div style="font-weight:500;">每日打卡</div>
-          <div class="small muted" v-if="checkin.checkedToday">已打卡 · 连续 {{ checkin.streak }} 天（自动生成昨日日报）</div>
-          <div class="small muted" v-else>打卡后自动生成昨天的日报</div>
-        </div>
-        <button class="btn" :class="{ primary: !checkin.checkedToday }" :disabled="checkin.checkedToday || checkinLoading" @click="doCheckin">
+    <!-- 英雄区：首屏唯一重心 -->
+    <section class="hero">
+      <div>
+        <div class="hero-day">{{ dayNum }}</div>
+        <div class="hero-what">{{ weekLabel }} · {{ greeting }}</div>
+      </div>
+      <div class="hero-side">
+        <div class="small muted" v-if="checkin.checkedToday">已打卡 · 连续 {{ checkin.streak }} 天</div>
+        <div class="small muted" v-else>打卡自动生成昨日日报</div>
+        <button class="btn primary" :disabled="checkin.checkedToday || checkinLoading" @click="doCheckin">
           {{ checkin.checkedToday ? '今日已打卡' : '打卡' }}
         </button>
       </div>
-      <div style="width:1px;background:var(--border);align-self:stretch;"></div>
-      <div style="display:flex;gap:24px;flex-wrap:wrap;">
-        <div v-for="s in statItems" :key="s.label" style="min-width:80px;">
-          <div style="font-size:22px;font-weight:600;">{{ s.value }}</div>
-          <div class="small muted">{{ s.label }}</div>
-        </div>
+    </section>
+
+    <!-- 统计横带 -->
+    <section class="statstrip" aria-label="数据概览">
+      <div v-for="s in statItems" :key="s.label" class="stat">
+        <div class="stat-num">{{ s.value }}</div>
+        <div class="stat-label">{{ s.label }}</div>
       </div>
-    </div>
+    </section>
 
     <div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(300px,1fr));">
-      <div v-for="p in projects" :key="p.id" class="card" style="cursor:pointer;margin-bottom:0;" @click="openDetail(p)">
+      <div v-for="p in projects" :key="p.id" class="card project-card"
+        style="cursor:pointer;margin-bottom:0;" @click="openDetail(p)">
         <div class="row-between" style="margin-bottom:8px;">
           <div style="font-weight:500;font-size:15px;">{{ p.name }}</div>
           <span class="tag" :class="statusClass(p.status)">{{ p.status }}</span>
@@ -37,7 +41,7 @@
         <div class="small muted" style="margin-bottom:10px;">{{ p.description || '暂无描述' }}</div>
         <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px;">
           <div class="progress-track" style="flex:1;"><div class="progress-fill" :style="{ width: p.progress + '%' }"></div></div>
-          <span class="small muted">{{ p.progress }}%</span>
+          <span class="small muted" style="font-variant-numeric:tabular-nums;">{{ p.progress }}%</span>
         </div>
         <div class="small muted">
           {{ p.latest_log_date ? `${p.latest_log_date} · ${p.latest_log_title}` : '暂无改动记录' }}
@@ -72,7 +76,7 @@
     <div v-if="detailProject" class="slide-mask" @click="closeDetail"></div>
     <div v-if="detailProject" class="slide-panel">
       <div class="row-between" style="margin-bottom:6px;">
-        <h3 style="font-size:17px;">{{ detailProject.name }}</h3>
+        <h3 style="font-size:17px;font-weight:600;">{{ detailProject.name }}</h3>
         <button class="btn small" @click="closeDetail">关闭</button>
       </div>
       <div class="small muted" style="margin-bottom:14px;">
@@ -82,7 +86,7 @@
         <button class="btn small danger" style="margin-left:6px;" @click="removeProject(detailProject)">删除</button>
       </div>
 
-      <div class="card" style="background:var(--muted);">
+      <div class="card" style="background:var(--surface-subtle);">
         <div style="font-weight:500;margin-bottom:10px;">新增改动记录</div>
         <div class="field" style="display:flex;gap:10px;">
           <input type="date" v-model="logForm.log_date" style="width:150px;" />
@@ -96,7 +100,7 @@
       </div>
 
       <div v-for="g in detailTimeline" :key="g.date" style="margin-bottom:14px;">
-        <div class="small muted" style="margin:6px 0;">{{ g.date }}</div>
+        <div class="small muted" style="margin:6px 0;font-variant-numeric:tabular-nums;">{{ g.date }}</div>
         <div class="card" style="padding:6px 14px;">
           <div v-for="item in g.items" :key="item.id" class="timeline-item">
             <span class="tag" :class="typeClass(item.type)" style="flex-shrink:0;height:fit-content;">{{ item.type }}</span>
@@ -135,6 +139,18 @@ const statItems = computed(() => [
   { label: '累计记录', value: stats.value.logCount ?? 0 },
   { label: '已生成报告', value: stats.value.reportCount ?? 0 }
 ]);
+
+const now = new Date();
+const dayNum = computed(() => `${now.getMonth() + 1}月${now.getDate()}日`);
+const weekLabel = computed(() => '周' + '日一二三四五六'[now.getDay()]);
+const greeting = computed(() => {
+  const h = now.getHours();
+  if (h < 6) return '夜深了，注意休息';
+  if (h < 12) return '上午好，今天也要顺利';
+  if (h < 14) return '午间愉快';
+  if (h < 18) return '下午好，稳步推进';
+  return '晚上好，收尾明天见';
+});
 
 const detailTimeline = computed(() => {
   const map = new Map();

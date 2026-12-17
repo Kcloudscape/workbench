@@ -1,4 +1,6 @@
 const express = require('express');
+const fs = require('fs');
+const path = require('path');
 const db = require('./src/db');
 const { generateReport, periodInfo, todayStr, checkinStreak } = require('./src/report');
 
@@ -250,10 +252,66 @@ api.get('/stats/overview', (req, res) => {
   res.json({ projectCount, buildingCount, logCount, monthLogs, reportCount, week });
 });
 
+// ---------- 壁纸 ----------
+const WALLPAPER_DIR = path.join(__dirname, 'wallpapers');
+if (!fs.existsSync(WALLPAPER_DIR)) fs.mkdirSync(WALLPAPER_DIR, { recursive: true });
+
+let bingCache = { fetchedAt: 0, images: [] };
+async function getBingImages() {
+  if (Date.now() - bingCache.fetchedAt < 30 * 60 * 1000 && bingCache.images.length) return bingCache.images;
+  try {
+    const r = await fetch('https://cn.bing.com/HPImageArchive.aspx?format=js&idx=0&n=8');
+    const j = await r.json();
+    bingCache = { fetchedAt: Date.now(), images: j.images || [] };
+  } catch (e) {
+    if (!bingCache.images.length) bingCache.images = [];
+  }
+  return bingCache.images;
+}
+
+api.get('/wallpapers', async (req, res) => {
+  const local = fs.readdirSync(WALLPAPER_DIR).filter(f => /\.(jpe?g|png|webp|bmp)$/i.test(f));
+  const images = await getBingImages();
+  res.json({
+    local,
+    bing: images.map((img, i) => ({
+      idx: String(i),
+      title: img.copyright || img.startdate || `必应壁纸 ${i + 1}`,
+      url: `/api/wallpapers/bing/${i}`
+    }))
+  });
+});
+
+api.get('/wallpapers/local/:name', (req, res) => {
+  const name = path.basename(req.params.name);
+  const file = path.join(WALLPAPER_DIR, name);
+  if (!fs.existsSync(file)) return res.status(404).end();
+  const ext = path.extname(name).toLowerCase();
+  const types = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.bmp': 'image/bmp' };
+  res.set('Content-Type', types[ext] || 'application/octet-stream');
+  res.set('Cache-Control', 'max-age=3600');
+  fs.createReadStream(file).pipe(res);
+});
+
+api.get('/wallpapers/bing/:idx', async (req, res) => {
+  const images = await getBingImages();
+  const img = images[Number(req.params.idx)];
+  if (!img || !img.url) return res.status(404).end();
+  try {
+    const r = await fetch(img.url.startsWith('http') ? img.url : 'https://cn.bing.com' + img.url);
+    if (!r.ok) return res.status(502).end();
+    res.set('Content-Type', r.headers.get('content-type') || 'image/jpeg');
+    res.set('Cache-Control', 'max-age=86400');
+    const buf = Buffer.from(await r.arrayBuffer());
+    res.send(buf);
+  } catch (e) {
+    res.status(502).end();
+  }
+});
+
 app.use('/api', api);
 
 // ---------- 静态托管 ----------
-const path = require('path');
 const dist = path.join(__dirname, 'web', 'dist');
 app.use(express.static(dist));
 app.get(/^\/(?!api\/).*/, (req, res) => {
