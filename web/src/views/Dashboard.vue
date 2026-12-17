@@ -79,9 +79,7 @@
           <div class="field"><label>项目名称</label><input v-model="projectForm.name" placeholder="如：xx1项目" /></div>
           <div class="field" style="display:flex;gap:12px;">
             <div style="flex:1;"><label>状态</label>
-              <select v-model="projectForm.status">
-                <option v-for="s in STATUSES" :key="s" :value="s">{{ s }}</option>
-              </select>
+              <SelectMenu v-model="projectForm.status" :options="statusOptions" style="width:100%;" />
             </div>
             <div style="width:120px;"><label>进度 %</label><input type="number" min="0" max="100" v-model.number="projectForm.progress" /></div>
           </div>
@@ -183,6 +181,7 @@
 <script setup>
 import { ref, reactive, computed, onMounted } from 'vue';
 import { api, STATUSES, LOG_TYPES, todayStr } from '../api';
+import SelectMenu from '../components/SelectMenu.vue';
 
 const projects = ref([]);
 const stats = ref({});
@@ -204,6 +203,8 @@ const statItems = computed(() => [
   { label: '累计记录', value: stats.value.logCount ?? 0 },
   { label: '已生成报告', value: stats.value.reportCount ?? 0 }
 ]);
+
+const statusOptions = STATUSES.map(s => ({ value: s, label: s }));
 
 const now = new Date();
 const dayNum = computed(() => `${now.getMonth() + 1}月${now.getDate()}日`);

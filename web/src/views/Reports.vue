@@ -74,9 +74,7 @@
         <div style="font-weight:500;">报告模板（占位符：&#123;&#123;date&#125;&#125; &#123;&#123;period&#125;&#125; &#123;&#123;count&#125;&#125; &#123;&#123;projectCount&#125;&#125; &#123;&#123;sections&#125;&#125; &#123;&#123;projectsOverview&#125;&#125;）</div>
         <button v-if="tplChanged" class="btn small primary" @click="saveTpl">保存模板</button>
       </div>
-      <select v-model="tplId" style="width:220px;margin-bottom:10px;" @change="onTplChange">
-        <option v-for="t in templates" :key="t.id" :value="t.id">{{ t.name }}（{{ typeLabel(t.report_type) }}）</option>
-      </select>
+      <SelectMenu v-model="tplId" :options="tplOptions" style="margin-bottom:10px;" @change="onTplChange" />
       <textarea v-model="tplContent" rows="10" style="font-family:Consolas,monospace;font-size:13px;"></textarea>
     </div>
   </div>
@@ -87,6 +85,7 @@ import { ref, computed, onMounted, watch } from 'vue';
 import { marked } from 'marked';
 import DOMPurify from 'dompurify';
 import { api, todayStr } from '../api';
+import SelectMenu from '../components/SelectMenu.vue';
 
 const typeTabs = [
   { key: 'daily', label: '日报' },
@@ -108,6 +107,7 @@ const tplChanged = ref(false);
 
 const curLabel = computed(() => typeTabs.find(t => t.key === curType.value)?.label || '');
 const rendered = computed(() => DOMPurify.sanitize(marked.parse(detail.value?.content || '')));
+const tplOptions = computed(() => templates.value.map(t => ({ value: t.id, label: `${t.name}（${typeLabel(t.report_type)}）` })));
 
 async function loadReports() {
   reports.value = await api.get(`/api/reports?type=${curType.value}`);

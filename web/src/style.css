@@ -300,11 +300,12 @@ textarea:focus-visible,
   background: currentColor;
 }
 
-.tag.s-building, .tag.t1 { color: var(--accent); border-color: rgba(91, 155, 221, 0.35); }
-.tag.s-modifying, .tag.t2 { color: var(--warning); border-color: rgba(227, 181, 99, 0.35); }
-.tag.s-done, .tag.t4 { color: var(--success); border-color: rgba(133, 194, 144, 0.35); }
-.tag.s-paused, .tag.t5 { color: var(--ink-faint); }
-.tag.t3 { color: var(--danger); border-color: rgba(226, 131, 111, 0.35); }
+/* ===== 状态/类型标签（同色系底色，四色区分） ===== */
+.tag.s-building, .tag.t1 { color: var(--accent); border-color: rgba(91, 155, 221, 0.4); background: rgba(91, 155, 221, 0.12); }
+.tag.s-modifying, .tag.t2 { color: var(--warning); border-color: rgba(227, 181, 99, 0.4); background: rgba(227, 181, 99, 0.12); }
+.tag.s-done, .tag.t4 { color: var(--success); border-color: rgba(133, 194, 144, 0.4); background: rgba(133, 194, 144, 0.12); }
+.tag.s-paused, .tag.t5 { color: var(--ink-sub); }
+.tag.t3 { color: var(--danger); border-color: rgba(226, 131, 111, 0.4); background: rgba(226, 131, 111, 0.12); }
 
 /* ===== 进度条 ===== */
 .progress-track { height: 5px; background: var(--surface-inset); border-radius: 3px; overflow: hidden; }
@@ -519,13 +520,13 @@ th { color: var(--ink-faint); font-weight: 500; }
 
 .hm-wrap { overflow-x: auto; padding-bottom: 2px; }
 
-.hm-inner { min-width: max-content; }
+.hm-inner { width: 100%; }
 
-/* 月份标签行：列距与格子网格完全一致（11px + 3px gap），标签允许横向溢出 */
+/* 月份标签行：与格子网格同列数、同列距（1fr 均分 + 3px gap），标签允许横向溢出 */
 .hm-months {
   display: grid;
   grid-auto-flow: column;
-  grid-auto-columns: 11px;
+  grid-auto-columns: 1fr;
   gap: 3px;
   margin-bottom: 4px;
 }
@@ -537,17 +538,17 @@ th { color: var(--ink-faint); font-weight: 500; }
   white-space: nowrap;
 }
 
-/* 格子网格：7 行固定、按列自动流，列宽 11px 不会被压缩 */
+/* 格子网格：7 行固定、按列自动流，列宽 1fr 均分铺满整行 */
 .hm-grid {
   display: grid;
   grid-auto-flow: column;
-  grid-auto-columns: 11px;
+  grid-auto-columns: 1fr;
   grid-template-rows: repeat(7, 11px);
   gap: 3px;
 }
 
 .hm-cell {
-  width: 11px;
+  width: 100%;
   height: 11px;
   border-radius: 3px;
   background: rgba(255, 255, 255, 0.06);
@@ -782,6 +783,75 @@ th { color: var(--ink-faint); font-weight: 500; }
 
 .tl-item:hover .tl-del { opacity: 1; }
 .tl-del:hover { color: var(--danger); background: var(--danger-weak); }
+
+/* ===== 自定义下拉（SelectMenu） ===== */
+.sm-wrap { position: relative; display: inline-block; max-width: 100%; }
+
+.sm-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-width: 200px;
+  padding: 8px 12px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-m);
+  background: var(--surface-inset);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  transition: border-color 0.12s var(--ease);
+}
+
+.sm-trigger:hover { border-color: var(--hairline-strong); }
+.sm-trigger.open { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-weak); }
+
+.sm-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sm-arrow { color: var(--ink-faint); font-size: 11px; transition: transform 0.2s var(--ease); flex-shrink: 0; }
+.sm-trigger.open .sm-arrow { transform: rotate(180deg); }
+
+.sm-list {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  min-width: 100%;
+  background: var(--surface-raised);
+  backdrop-filter: blur(28px) saturate(1.2);
+  -webkit-backdrop-filter: blur(28px) saturate(1.2);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-m);
+  box-shadow: var(--shadow-2);
+  padding: 4px;
+  z-index: 130;
+  max-height: 280px;
+  overflow-y: auto;
+}
+
+.sm-opt {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 7px 12px;
+  border: none;
+  background: transparent;
+  color: var(--ink-sub);
+  font: inherit;
+  font-size: 13px;
+  border-radius: 8px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.1s var(--ease);
+}
+
+.sm-opt:hover { background: var(--surface-subtle); color: var(--ink); }
+.sm-opt.on { background: var(--accent-weak); color: var(--accent); }
+
+.sm-pop-enter-active { transition: opacity 0.16s var(--ease), transform 0.16s var(--ease); }
+.sm-pop-leave-active { transition: opacity 0.12s var(--ease); }
+.sm-pop-enter-from { opacity: 0; transform: translateY(-4px); }
+.sm-pop-leave-to { opacity: 0; }
 
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation: none !important; }
