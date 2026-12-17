@@ -208,6 +208,7 @@ body {
   flex: 1;
   padding: 2px 22px;
   border-left: 1px solid var(--hairline);
+  text-align: center;
 }
 
 .stat:first-child { border-left: none; }
@@ -518,7 +519,7 @@ th { color: var(--ink-faint); font-weight: 500; }
 /* ===== 热力图 ===== */
 .heat-card { padding: 16px 20px; }
 
-.hm-wrap { overflow-x: auto; padding-bottom: 2px; }
+.hm-wrap { padding-bottom: 2px; }
 
 .hm-inner { width: 100%; }
 
@@ -555,7 +556,7 @@ th { color: var(--ink-faint); font-weight: 500; }
   transition: transform 0.1s var(--ease), outline-color 0.1s;
 }
 
-.hm-cell:hover { transform: scale(1.35); outline: 1px solid var(--hairline-strong); }
+.hm-cell:hover { outline: 1px solid var(--hairline-strong); }
 
 .hm-cell.lv1 { background: rgba(91, 155, 221, 0.24); }
 .hm-cell.lv2 { background: rgba(91, 155, 221, 0.44); }
@@ -684,7 +685,20 @@ th { color: var(--ink-faint); font-weight: 500; }
 
 .dw-sec-title .small { font-weight: 400; letter-spacing: 0; text-transform: none; margin-left: 6px; }
 
-.dw-timeline { padding: 14px 24px 24px; overflow-y: auto; flex: 1; min-height: 0; }
+.dw-timeline {
+  padding: 14px 24px 24px;
+  overflow-y: auto;
+  flex: 1;
+  min-height: 0;
+  scrollbar-width: none;           /* Firefox：隐藏滚动条 */
+  -ms-overflow-style: none;        /* IE/旧 Edge */
+}
+
+.dw-timeline::-webkit-scrollbar {  /* Chromium/WebKit：隐藏滚动条 */
+  width: 0;
+  height: 0;
+  display: none;
+}
 
 /* 时间线组 */
 .tl-date {

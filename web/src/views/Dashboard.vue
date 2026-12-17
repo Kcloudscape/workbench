@@ -2,8 +2,7 @@
   <div>
     <div class="row-between page-head anim-rise">
       <div>
-        <h1 class="page-title">项目驾驶舱</h1>
-        <p class="page-sub">你负责的项目与当前进度，改动记录按日期沉淀</p>
+        <h1 class="page-title">项目空间</h1>
       </div>
       <button class="btn primary" @click="openProjectModal()">+ 新建项目</button>
     </div>
@@ -142,7 +141,9 @@
             </div>
             <div class="field" style="margin-bottom:8px;"><input v-model="logForm.title" placeholder="做了什么，如：xx功能建设" @keyup.enter="saveLog" /></div>
             <textarea v-model="logForm.content" rows="2" placeholder="补充细节（可选）" style="margin-bottom:10px;"></textarea>
-            <button class="btn primary small" @click="saveLog">添加记录</button>
+            <div style="display:flex;justify-content:flex-end;">
+              <button class="btn primary small" @click="saveLog">添加记录</button>
+            </div>
           </div>
         </section>
 
@@ -197,7 +198,7 @@ const logForm = reactive({ log_date: todayStr(), type: '功能建设', title: ''
 const heatmap = ref([]);
 
 const statItems = computed(() => [
-  { label: '在管项目', value: stats.value.projectCount ?? 0 },
+  { label: '所有项目', value: stats.value.projectCount ?? 0 },
   { label: '建设中', value: stats.value.buildingCount ?? 0 },
   { label: '本月记录', value: stats.value.monthLogs ?? 0 },
   { label: '累计记录', value: stats.value.logCount ?? 0 },

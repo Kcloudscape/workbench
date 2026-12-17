@@ -6,7 +6,7 @@
 
   <div class="app">
     <aside class="rail" aria-label="主导航">
-      <div class="rail-brand" title="个人工作台">台</div>
+      <div class="rail-brand" title="个人工作台">折</div>
       <router-link v-for="m in modules" :key="m.path" :to="m.path" class="rail-item"
         :class="{ active: $route.path === m.path }">
         <span class="rail-icon">{{ m.icon }}</span>
@@ -65,7 +65,7 @@
         <label>遮罩浓度 {{ Math.round(settings.dim * 100) }}%（越高文字越清晰）</label>
         <input type="range" min="0" max="80" step="1" v-model.number="dimPct" />
       </div>
-      <div class="small muted">设置保存在本浏览器；本地壁纸放在服务端 wallpapers/ 文件夹，不会进 Git 仓库</div>
+      <div class="small muted">设置保存在本浏览器；本地壁纸放在服务端 wallpapers/ 文件夹</div>
     </div>
   </div>
 </template>
@@ -74,7 +74,7 @@
 import { ref, reactive, computed, watch, onMounted } from 'vue';
 
 const modules = [
-  { path: '/', title: '项目驾驶舱', label: '驾驶舱', icon: '工' },
+  { path: '/', title: '项目空间', label: '项目', icon: '项' },
   { path: '/reports', title: '报告中心', label: '报告', icon: '报' },
   { path: '/notes', title: '备忘与分析', label: '备忘', icon: '备' },
   { path: '/ai-radar', title: 'AI 活动雷达', label: '雷达', icon: 'AI' }
