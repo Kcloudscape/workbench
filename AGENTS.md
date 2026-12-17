@@ -45,6 +45,18 @@
 | GET | `/reports?type=daily` | 报告列表 |
 | POST | `/reports/generate` | 让工作台服务端按模板自动聚合生成（不想自己组装时用）。body: `{ "type": "daily", "date": "2026-12-16" }` |
 
+### 分析报告（备忘与分析页展示）
+
+当用户要求你做项目复盘、数据分析、趋势总结时，把产出的 Markdown 分析提交到工作台：
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| POST | `/analyses` | 提交分析。body: `{ "title": "gzlsn 12月项目复盘", "tag": "项目复盘", "content": "完整 Markdown 正文" }` |
+| GET | `/analyses` | 分析列表；`GET /analyses/:id` 取正文 |
+| PUT | `/analyses/:id` | 更新已有分析 |
+
+`tag` 建议：`项目复盘` / `数据分析` / `趋势总结` / `综合`。同一主题更新时先 GET 查找是否已有，有则 PUT 覆盖，避免堆积重复分析。
+
 ### 模板占位符（服务端自动生成时使用）
 
 `{{date}}` 日期、`{{period}}` 周期、`{{count}}` 记录条数、`{{projectCount}}` 项目数、`{{sections}}` 按项目分组的记录、`{{projectsOverview}}` 全部项目状态一览。

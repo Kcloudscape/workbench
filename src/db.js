@@ -62,6 +62,16 @@ CREATE TABLE IF NOT EXISTS notes (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   content TEXT NOT NULL,
   pinned INTEGER DEFAULT 0,
+  color TEXT DEFAULT '',
+  created_at TEXT DEFAULT (datetime('now','localtime')),
+  updated_at TEXT DEFAULT (datetime('now','localtime'))
+);
+
+CREATE TABLE IF NOT EXISTS analyses (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  title TEXT NOT NULL,
+  tag TEXT DEFAULT '综合',
+  content TEXT NOT NULL,
   created_at TEXT DEFAULT (datetime('now','localtime')),
   updated_at TEXT DEFAULT (datetime('now','localtime'))
 );
@@ -121,6 +131,9 @@ CREATE INDEX IF NOT EXISTS idx_logs_project ON project_logs(project_id);
 CREATE INDEX IF NOT EXISTS idx_reports_period ON reports(report_type, period_key);
 CREATE INDEX IF NOT EXISTS idx_news_published ON news_items(published_at);
 `);
+
+// 旧库迁移：notes 补 color 列
+try { db.exec("ALTER TABLE notes ADD COLUMN color TEXT DEFAULT ''"); } catch (e) { /* 列已存在 */ }
 
 const defaultTemplates = [
   {

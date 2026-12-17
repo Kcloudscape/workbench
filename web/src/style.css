@@ -1055,6 +1055,118 @@ th { color: var(--ink-faint); font-weight: 500; }
   border-top: 1px solid var(--hairline);
 }
 
+/* ===== 便签墙 ===== */
+.notes-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 12px;
+}
+
+.note-card {
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius-m);
+  border: 1px solid var(--hairline);
+  padding: 12px 14px;
+  min-height: 120px;
+  transition: transform 0.14s var(--ease), box-shadow 0.14s var(--ease);
+}
+
+.note-card:hover { transform: translateY(-2px); box-shadow: var(--shadow-1); }
+
+.note-card.nc-blue { background: rgba(91, 155, 221, 0.12); border-color: rgba(91, 155, 221, 0.3); }
+.note-card.nc-green { background: rgba(133, 194, 144, 0.12); border-color: rgba(133, 194, 144, 0.3); }
+.note-card.nc-amber { background: rgba(227, 181, 99, 0.12); border-color: rgba(227, 181, 99, 0.3); }
+.note-card.nc-rose { background: rgba(226, 131, 111, 0.12); border-color: rgba(226, 131, 111, 0.3); }
+.note-card.nc-slate { background: var(--surface-subtle); border-color: var(--hairline); }
+
+.note-top { display: flex; justify-content: flex-end; margin-bottom: 2px; }
+
+.note-pin {
+  border: none;
+  background: transparent;
+  color: var(--ink-faint);
+  font-size: 13px;
+  cursor: pointer;
+  padding: 2px 5px;
+  border-radius: 6px;
+  transition: color 0.12s var(--ease), background 0.12s var(--ease);
+}
+
+.note-pin:hover { background: rgba(255, 255, 255, 0.08); }
+.note-pin.on { color: var(--warning); }
+
+.note-body {
+  flex: 1;
+  font-size: 13px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.note-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 10px;
+  font-size: 11px;
+  color: var(--ink-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.note-acts { display: flex; gap: 2px; opacity: 0; transition: opacity 0.12s; }
+
+.note-card:hover .note-acts { opacity: 1; }
+
+.note-acts button {
+  border: none;
+  background: transparent;
+  color: var(--ink-sub);
+  font-size: 11px;
+  cursor: pointer;
+  padding: 2px 6px;
+  border-radius: 6px;
+}
+
+.note-acts button:hover { background: rgba(255, 255, 255, 0.08); color: var(--ink); }
+
+.color-dot {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  cursor: pointer;
+  transition: transform 0.12s var(--ease);
+}
+
+.color-dot:hover { transform: scale(1.15); }
+.color-dot.sel { border-color: var(--ink); }
+.color-dot.nc-blue { background: rgba(91, 155, 221, 0.65); }
+.color-dot.nc-green { background: rgba(133, 194, 144, 0.65); }
+.color-dot.nc-amber { background: rgba(227, 181, 99, 0.65); }
+.color-dot.nc-rose { background: rgba(226, 131, 111, 0.65); }
+.color-dot.nc-slate { background: rgba(255, 255, 255, 0.25); }
+
+/* ===== 分析报告列表 ===== */
+.ana-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 12px;
+}
+
+.ana-card {
+  padding: 14px 16px;
+  border-radius: var(--radius-m);
+  border: 1px solid var(--hairline);
+  background: var(--surface-subtle);
+  cursor: pointer;
+  transition: transform 0.14s var(--ease), border-color 0.14s var(--ease);
+}
+
+.ana-card:hover { transform: translateY(-2px); border-color: var(--hairline-strong); }
+
+.ana-title { font-weight: 500; font-size: 14px; }
+
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation: none !important; }
 }

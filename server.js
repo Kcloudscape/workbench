@@ -263,6 +263,66 @@ api.post('/checkin', (req, res) => {
   });
 });
 
+// ---------- 备忘便签 ----------
+api.get('/notes', (req, res) => {
+  res.json(db.prepare('SELECT * FROM notes ORDER BY pinned DESC, updated_at DESC').all());
+});
+
+api.post('/notes', (req, res) => {
+  const { content, color = '' } = req.body || {};
+  if (!content || !String(content).trim()) return res.status(400).json({ error: '便签内容不能为空' });
+  const r = db.prepare('INSERT INTO notes (content, color) VALUES (?, ?)').run(String(content).trim(), color);
+  res.json(db.prepare('SELECT * FROM notes WHERE id = ?').get(r.lastInsertRowid));
+});
+
+api.put('/notes/:id', (req, res) => {
+  const row = db.prepare('SELECT * FROM notes WHERE id = ?').get(req.params.id);
+  if (!row) return res.status(404).json({ error: '便签不存在' });
+  const b = req.body || {};
+  db.prepare("UPDATE notes SET content = ?, color = ?, pinned = ?, updated_at = datetime('now','localtime') WHERE id = ?")
+    .run(b.content ?? row.content, b.color ?? row.color, b.pinned === undefined ? row.pinned : (b.pinned ? 1 : 0), row.id);
+  res.json(db.prepare('SELECT * FROM notes WHERE id = ?').get(row.id));
+});
+
+api.delete('/notes/:id', (req, res) => {
+  db.prepare('DELETE FROM notes WHERE id = ?').run(req.params.id);
+  res.json({ ok: true });
+});
+
+// ---------- 分析报告（手动或 agent 提交，Markdown） ----------
+api.get('/analyses', (req, res) => {
+  res.json(db.prepare('SELECT id, title, tag, created_at, updated_at FROM analyses ORDER BY updated_at DESC').all());
+});
+
+api.get('/analyses/:id', (req, res) => {
+  const row = db.prepare('SELECT * FROM analyses WHERE id = ?').get(req.params.id);
+  if (!row) return res.status(404).json({ error: '分析不存在' });
+  res.json(row);
+});
+
+api.post('/analyses', (req, res) => {
+  const { title, tag = '综合', content } = req.body || {};
+  if (!title || !String(title).trim()) return res.status(400).json({ error: '标题不能为空' });
+  if (!content || !String(content).trim()) return res.status(400).json({ error: '分析内容不能为空' });
+  const r = db.prepare('INSERT INTO analyses (title, tag, content) VALUES (?, ?, ?)')
+    .run(String(title).trim(), String(tag).trim(), String(content).trim());
+  res.json(db.prepare('SELECT * FROM analyses WHERE id = ?').get(r.lastInsertRowid));
+});
+
+api.put('/analyses/:id', (req, res) => {
+  const row = db.prepare('SELECT * FROM analyses WHERE id = ?').get(req.params.id);
+  if (!row) return res.status(404).json({ error: '分析不存在' });
+  const b = req.body || {};
+  db.prepare("UPDATE analyses SET title = ?, tag = ?, content = ?, updated_at = datetime('now','localtime') WHERE id = ?")
+    .run(b.title ?? row.title, b.tag ?? row.tag, b.content ?? row.content, row.id);
+  res.json(db.prepare('SELECT * FROM analyses WHERE id = ?').get(row.id));
+});
+
+api.delete('/analyses/:id', (req, res) => {
+  db.prepare('DELETE FROM analyses WHERE id = ?').run(req.params.id);
+  res.json({ ok: true });
+});
+
 // ---------- 热力图（每天改动记录数，默认近一年） ----------
 api.get('/heatmap', (req, res) => {
   const days = Math.min(366, Math.max(30, Number(req.query.days) || 365));
