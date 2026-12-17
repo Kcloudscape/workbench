@@ -238,6 +238,17 @@ api.post('/checkin', (req, res) => {
   });
 });
 
+// ---------- 热力图（每天改动记录数，默认近 26 周） ----------
+api.get('/heatmap', (req, res) => {
+  const days = Math.min(365, Math.max(30, Number(req.query.days) || 182));
+  const rows = db.prepare(`
+    SELECT log_date AS d, COUNT(*) AS c FROM project_logs
+    WHERE log_date >= date('now','localtime', ?)
+    GROUP BY log_date ORDER BY d
+  `).all(`-${days - 1} days`);
+  res.json({ days: rows.map(r => ({ date: r.d, count: r.c })) });
+});
+
 // ---------- 概览统计 ----------
 api.get('/stats/overview', (req, res) => {
   const projectCount = db.prepare('SELECT COUNT(*) AS c FROM projects').get().c;

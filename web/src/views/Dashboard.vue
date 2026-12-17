@@ -1,6 +1,6 @@
 <template>
   <div>
-    <div class="row-between page-head">
+    <div class="row-between page-head anim-rise">
       <div>
         <h1 class="page-title">项目驾驶舱</h1>
         <p class="page-sub">你负责的项目与当前进度，改动记录按日期沉淀</p>
@@ -9,7 +9,7 @@
     </div>
 
     <!-- 英雄区：首屏唯一重心 -->
-    <section class="hero">
+    <section class="hero anim-rise" style="--d:1;">
       <div>
         <div class="hero-day">{{ dayNum }}</div>
         <div class="hero-what">{{ weekLabel }} · {{ greeting }}</div>
@@ -17,14 +17,37 @@
       <div class="hero-side">
         <div class="small muted" v-if="checkin.checkedToday">已打卡 · 连续 {{ checkin.streak }} 天</div>
         <div class="small muted" v-else>打卡自动生成昨日日报</div>
-        <button class="btn primary" :disabled="checkin.checkedToday || checkinLoading" @click="doCheckin">
-          {{ checkin.checkedToday ? '今日已打卡' : '打卡' }}
+        <button class="btn primary" :class="{ 'btn-done': checkin.checkedToday }" :disabled="checkin.checkedToday || checkinLoading" @click="doCheckin">
+          {{ checkin.checkedToday ? '✓ 今日已打卡' : '打卡' }}
         </button>
       </div>
     </section>
 
+    <!-- 活跃热力图 -->
+    <section class="card heat-card anim-rise" style="--d:2;" aria-label="活跃热力图">
+      <div class="row-between" style="margin-bottom:12px;">
+        <div style="font-weight:500;font-size:14px;">活跃热力 <span class="small muted" style="margin-left:6px;">近 {{ heatTotal }} 条改动 · 持续 {{ heatActiveDays }} 天</span></div>
+        <div class="hm-legend small muted">少
+          <span v-for="i in 5" :key="i" class="hm-cell" :class="'lv' + (i - 1)" style="width:11px;height:11px;border-radius:3px;display:inline-block;"></span>
+        多</div>
+      </div>
+      <div class="hm-wrap">
+        <div class="hm-months">
+          <template v-for="m in heatMonths" :key="m.col">
+            <span class="hm-spacer" :style="{ width: ((m.col - 1) * 14) + 'px' }"></span>
+            <span class="hm-month">{{ m.label }}</span>
+          </template>
+        </div>
+        <div class="hm-grid">
+          <div v-for="(wk, wi) in heatWeeks" :key="wi" class="hm-col">
+            <span v-for="c in wk.cells" :key="c.key" class="hm-cell" :class="[c.future ? 'hf' : 'lv' + heatLevel(c.count)]" :title="c.label"></span>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <!-- 统计横带 -->
-    <section class="statstrip" aria-label="数据概览">
+    <section class="statstrip anim-rise" style="--d:3;" aria-label="数据概览">
       <div v-for="s in statItems" :key="s.label" class="stat">
         <div class="stat-num">{{ s.value }}</div>
         <div class="stat-label">{{ s.label }}</div>
@@ -32,7 +55,7 @@
     </section>
 
     <div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(300px,1fr));">
-      <div v-for="p in projects" :key="p.id" class="card project-card"
+      <div v-for="(p, i) in projects" :key="p.id" class="card project-card anim-rise" :style="{ '--d': i + 4 }"
         style="cursor:pointer;margin-bottom:0;" @click="openDetail(p)">
         <div class="row-between" style="margin-bottom:8px;">
           <div style="font-weight:500;font-size:15px;">{{ p.name }}</div>
@@ -52,68 +75,104 @@
     <div v-if="!projects.length" class="card empty">还没有项目，点右上角"新建项目"开始</div>
 
     <!-- 新建/编辑项目 -->
-    <div v-if="showProjectModal" class="modal-mask" @click.self="showProjectModal = false">
-      <div class="modal">
-        <h3>{{ editingProject ? '编辑项目' : '新建项目' }}</h3>
-        <div class="field"><label>项目名称</label><input v-model="projectForm.name" placeholder="如：xx1项目" /></div>
-        <div class="field" style="display:flex;gap:12px;">
-          <div style="flex:1;"><label>状态</label>
-            <select v-model="projectForm.status">
-              <option v-for="s in STATUSES" :key="s" :value="s">{{ s }}</option>
-            </select>
-          </div>
-          <div style="width:120px;"><label>进度 %</label><input type="number" min="0" max="100" v-model.number="projectForm.progress" /></div>
-        </div>
-        <div class="field"><label>描述</label><textarea v-model="projectForm.description" rows="2" placeholder="一句话说明项目定位"></textarea></div>
-        <div style="display:flex;justify-content:flex-end;gap:10px;">
-          <button class="btn" @click="showProjectModal = false">取消</button>
-          <button class="btn primary" @click="saveProject">保存</button>
-        </div>
-      </div>
-    </div>
-
-    <!-- 项目详情：改动时间线 -->
-    <div v-if="detailProject" class="slide-mask" @click="closeDetail"></div>
-    <div v-if="detailProject" class="slide-panel">
-      <div class="row-between" style="margin-bottom:6px;">
-        <h3 style="font-size:17px;font-weight:600;">{{ detailProject.name }}</h3>
-        <button class="btn small" @click="closeDetail">关闭</button>
-      </div>
-      <div class="small muted" style="margin-bottom:14px;">
-        <span class="tag" :class="statusClass(detailProject.status)">{{ detailProject.status }}</span>
-        进度 {{ detailProject.progress }}%
-        <button class="btn small" style="margin-left:10px;" @click="openProjectModal(detailProject)">编辑项目</button>
-        <button class="btn small danger" style="margin-left:6px;" @click="removeProject(detailProject)">删除</button>
-      </div>
-
-      <div class="card" style="background:var(--surface-subtle);">
-        <div style="font-weight:500;margin-bottom:10px;">新增改动记录</div>
-        <div class="field" style="display:flex;gap:10px;">
-          <input type="date" v-model="logForm.log_date" style="width:150px;" />
-          <select v-model="logForm.type" style="width:130px;">
-            <option v-for="t in LOG_TYPES" :key="t" :value="t">{{ t }}</option>
-          </select>
-        </div>
-        <div class="field"><input v-model="logForm.title" placeholder="做了什么，如：xx功能建设" /></div>
-        <div class="field"><textarea v-model="logForm.content" rows="2" placeholder="补充细节（可选）"></textarea></div>
-        <button class="btn primary small" @click="saveLog">添加记录</button>
-      </div>
-
-      <div v-for="g in detailTimeline" :key="g.date" style="margin-bottom:14px;">
-        <div class="small muted" style="margin:6px 0;font-variant-numeric:tabular-nums;">{{ g.date }}</div>
-        <div class="card" style="padding:6px 14px;">
-          <div v-for="item in g.items" :key="item.id" class="timeline-item">
-            <span class="tag" :class="typeClass(item.type)" style="flex-shrink:0;height:fit-content;">{{ item.type }}</span>
-            <div style="flex:1;">
-              <div>{{ item.title }}</div>
-              <div class="small muted" v-if="item.content">{{ item.content }}</div>
+    <Transition name="fade">
+      <div v-if="showProjectModal" class="modal-mask" @click.self="showProjectModal = false">
+        <div class="modal pop">
+          <h3>{{ editingProject ? '编辑项目' : '新建项目' }}</h3>
+          <div class="field"><label>项目名称</label><input v-model="projectForm.name" placeholder="如：xx1项目" /></div>
+          <div class="field" style="display:flex;gap:12px;">
+            <div style="flex:1;"><label>状态</label>
+              <select v-model="projectForm.status">
+                <option v-for="s in STATUSES" :key="s" :value="s">{{ s }}</option>
+              </select>
             </div>
-            <button class="btn small danger" @click="removeLog(item)">删</button>
+            <div style="width:120px;"><label>进度 %</label><input type="number" min="0" max="100" v-model.number="projectForm.progress" /></div>
+          </div>
+          <div class="field"><label>描述</label><textarea v-model="projectForm.description" rows="2" placeholder="一句话说明项目定位"></textarea></div>
+          <div style="display:flex;justify-content:flex-end;gap:10px;">
+            <button class="btn" @click="showProjectModal = false">取消</button>
+            <button class="btn primary" @click="saveProject">保存</button>
           </div>
         </div>
       </div>
-      <div v-if="!detailTimeline.length" class="empty">该项目还没有改动记录</div>
-    </div>
+    </Transition>
+
+    <!-- 项目详情抽屉 -->
+    <Transition name="fade">
+      <div v-if="detailProject" class="slide-mask" @click="closeDetail"></div>
+    </Transition>
+    <Transition name="drawer">
+      <div v-if="detailProject" class="slide-panel">
+        <!-- 头部：名称 + 状态 + 关闭 -->
+        <header class="dw-head">
+          <div style="min-width:0;">
+            <div class="dw-title-row">
+              <h3 class="dw-title">{{ detailProject.name }}</h3>
+              <span class="tag" :class="statusClass(detailProject.status)">{{ detailProject.status }}</span>
+            </div>
+            <p class="dw-desc">{{ detailProject.description || '暂无描述' }}</p>
+          </div>
+          <button class="icon-btn" @click="closeDetail" aria-label="关闭">✕</button>
+        </header>
+
+        <!-- 进度 + 速览 -->
+        <section class="dw-meta">
+          <div class="dw-progress">
+            <div class="row-between small" style="margin-bottom:6px;">
+              <span class="muted">项目进度</span>
+              <span class="dw-pct">{{ detailProject.progress }}%</span>
+            </div>
+            <div class="progress-track" style="height:6px;"><div class="progress-fill" :style="{ width: detailProject.progress + '%' }"></div></div>
+          </div>
+          <div class="dw-stats">
+            <div class="dw-stat"><div class="dw-stat-num">{{ detailProject.log_count }}</div><div class="dw-stat-label">改动记录</div></div>
+            <div class="dw-stat"><div class="dw-stat-num">{{ detailTimeline.length }}</div><div class="dw-stat-label">活跃天数</div></div>
+            <div class="dw-stat"><div class="dw-stat-num dw-stat-sm">{{ detailProject.latest_log_date || '—' }}</div><div class="dw-stat-label">最近动态</div></div>
+          </div>
+          <div class="dw-actions">
+            <button class="btn small" @click="openProjectModal(detailProject)">编辑项目</button>
+            <button class="btn small danger" @click="removeProject(detailProject)">删除</button>
+          </div>
+        </section>
+
+        <!-- 新增记录 -->
+        <section class="dw-form">
+          <div class="dw-sec-title">新增改动记录</div>
+          <div style="display:flex;gap:10px;margin-bottom:10px;">
+            <input type="date" v-model="logForm.log_date" style="width:150px;" />
+            <div class="seg" style="flex:1;margin-bottom:0;">
+              <button v-for="t in LOG_TYPES" :key="t" class="seg-btn" :class="{ on: logForm.type === t }"
+                style="font-size:12px;padding:5px 0;" @click="logForm.type = t">{{ t }}</button>
+            </div>
+          </div>
+          <div class="field" style="margin-bottom:8px;"><input v-model="logForm.title" placeholder="做了什么，如：xx功能建设" @keyup.enter="saveLog" /></div>
+          <textarea v-model="logForm.content" rows="2" placeholder="补充细节（可选）" style="margin-bottom:10px;"></textarea>
+          <button class="btn primary small" @click="saveLog">添加记录</button>
+        </section>
+
+        <!-- 时间线 -->
+        <section class="dw-timeline">
+          <div class="dw-sec-title">改动时间线 <span class="small muted">按日期倒序</span></div>
+          <div v-for="g in detailTimeline" :key="g.date" class="tl-group">
+            <div class="tl-date"><span class="tl-date-text">{{ g.date }}</span><span class="tl-date-count">{{ g.items.length }} 条</span></div>
+            <div class="tl-list">
+              <div v-for="item in g.items" :key="item.id" class="tl-item">
+                <span class="tl-dot" :class="typeClass(item.type)"></span>
+                <div class="tl-body">
+                  <div class="tl-item-head">
+                    <span class="tl-title">{{ item.title }}</span>
+                    <span class="tl-type" :class="typeClass(item.type)">{{ item.type }}</span>
+                  </div>
+                  <div class="small muted" v-if="item.content">{{ item.content }}</div>
+                </div>
+                <button class="tl-del" @click="removeLog(item)">删除</button>
+              </div>
+            </div>
+          </div>
+          <div v-if="!detailTimeline.length" class="empty" style="padding:20px 0;">该项目还没有改动记录</div>
+        </section>
+      </div>
+    </Transition>
   </div>
 </template>
 
@@ -131,6 +190,7 @@ const projectForm = reactive({ name: '', status: '建设中', progress: 0, descr
 const detailProject = ref(null);
 const detailLogs = ref([]);
 const logForm = reactive({ log_date: todayStr(), type: '功能建设', title: '', content: '' });
+const heatmap = ref([]);
 
 const statItems = computed(() => [
   { label: '在管项目', value: stats.value.projectCount ?? 0 },
@@ -158,8 +218,62 @@ const detailTimeline = computed(() => {
     if (!map.has(it.log_date)) map.set(it.log_date, []);
     map.get(it.log_date).push(it);
   }
-  return [...map.entries()].map(([date, items]) => ({ date, items }));
+  return [...map.entries()].sort((a, b) => b[0] < a[0] ? -1 : 1).map(([date, items]) => ({ date, items }));
 });
+
+// ---------- 热力图 ----------
+const heatMap = computed(() => new Map(heatmap.value.map(d => [d.date, d.count])));
+const heatTotal = computed(() => heatmap.value.reduce((s, d) => s + d.count, 0));
+const heatActiveDays = computed(() => heatmap.value.filter(d => d.count > 0).length);
+
+function fmtDate(d) {
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${d.getFullYear()}-${m}-${day}`;
+}
+
+const heatWeeks = computed(() => {
+  const today = new Date(); today.setHours(23, 59, 59, 0);
+  const start = new Date(today);
+  start.setDate(start.getDate() - 181);
+  start.setDate(start.getDate() - start.getDay()); // 对齐到周日
+  const weeks = [];
+  const cur = new Date(start);
+  let lastMonth = -1;
+  while (cur <= today) {
+    const col = [];
+    for (let i = 0; i < 7; i++) {
+      const d = new Date(cur);
+      const key = fmtDate(d);
+      const future = d > today;
+      const count = future ? null : (heatMap.value.get(key) || 0);
+      col.push({
+        key,
+        count,
+        future,
+        label: future ? '' : `${key}${count ? ` · ${count} 条改动` : ' · 无改动'}`
+      });
+      cur.setDate(cur.getDate() + 1);
+    }
+    const firstMonth = new Date(cur); firstMonth.setDate(firstMonth.getDate() - 7);
+    const m = firstMonth.getMonth();
+    weeks.push({ cells: col, monthLabel: m !== lastMonth ? `${m + 1}月` : '', monthCol: weeks.length });
+    lastMonth = m;
+  }
+  return weeks;
+});
+
+const heatMonths = computed(() =>
+  heatWeeks.value.filter(w => w.monthLabel).map(w => ({ label: w.monthLabel, col: w.monthCol + 1 }))
+);
+
+function heatLevel(c) {
+  if (!c) return 0;
+  if (c <= 1) return 1;
+  if (c <= 3) return 2;
+  if (c <= 5) return 3;
+  return 4;
+}
 
 function statusClass(s) {
   return { '建设中': 's-building', '修改中': 's-modifying', '已完成': 's-done', '暂停': 's-paused' }[s] || 's-paused';
@@ -169,9 +283,10 @@ function typeClass(t) {
 }
 
 async function loadAll() {
-  [projects.value, stats.value] = await Promise.all([
+  [projects.value, stats.value, heatmap.value] = await Promise.all([
     api.get('/api/projects'),
-    api.get('/api/stats/overview')
+    api.get('/api/stats/overview'),
+    api.get('/api/heatmap')
   ]);
   Object.assign(checkin, await api.get('/api/checkins'));
 }
