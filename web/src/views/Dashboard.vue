@@ -283,11 +283,14 @@ function typeClass(t) {
 }
 
 async function loadAll() {
-  [projects.value, stats.value, heatmap.value] = await Promise.all([
+  const [projectsRes, statsRes, heatRes] = await Promise.all([
     api.get('/api/projects'),
     api.get('/api/stats/overview'),
     api.get('/api/heatmap')
   ]);
+  projects.value = Array.isArray(projectsRes) ? projectsRes : [];
+  stats.value = statsRes || {};
+  heatmap.value = Array.isArray(heatRes?.days) ? heatRes.days : [];
   Object.assign(checkin, await api.get('/api/checkins'));
 }
 
