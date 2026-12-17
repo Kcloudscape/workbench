@@ -9,9 +9,9 @@
           <button v-for="t in typeTabs" :key="t.key" class="seg-btn" :class="{ on: curType === t.key }"
             style="padding:6px 16px;" @click="curType = t.key">{{ t.label }}</button>
         </div>
-        <SelectMenu v-model="monthFilter" :options="monthOptions" placeholder="全部周期" style="width:150px;" />
+        <DatePicker v-model="genDate" :marked="markedDates" :max="todayStr()" style="width:170px;" @change="onDatePick" />
+        <button v-if="monthFilter" class="chip-clear" @click="monthFilter = null">已筛选 {{ monthFilter }} ✕</button>
         <div style="flex:1;"></div>
-        <input type="date" v-model="genDate" style="width:150px;" />
         <button class="btn small primary" @click="generate">生成该日期所在{{ curLabel }}</button>
       </div>
 
@@ -19,10 +19,10 @@
         <thead>
           <tr>
             <th>报告</th>
-            <th style="width:30%;">涉及项目</th>
-            <th style="width:70px;">记录数</th>
-            <th style="width:150px;">生成时间</th>
-            <th style="width:150px;">操作</th>
+            <th style="width:20%;">涉及项目</th>
+            <th style="width:150px;">记录数</th>
+            <th style="width:240px;">生成时间</th>
+            <th style="width:210px;">操作</th>
           </tr>
         </thead>
         <tbody>
@@ -93,12 +93,13 @@ import { marked } from 'marked';
 import DOMPurify from 'dompurify';
 import { api, todayStr } from '../api';
 import SelectMenu from '../components/SelectMenu.vue';
+import DatePicker from '../components/DatePicker.vue';
 
 const typeTabs = [
   { key: 'daily', label: '日报' },
   { key: 'monthly', label: '月报' },
   { key: 'quarterly', label: '季报' },
-  { key: 'yearly', label: '年度汇总' }
+  { key: 'yearly', label: '年总' }
 ];
 const curType = ref('daily');
 const reports = ref([]);
@@ -118,11 +119,16 @@ const curLabel = computed(() => typeTabs.find(t => t.key === curType.value)?.lab
 const rendered = computed(() => DOMPurify.sanitize(marked.parse(detail.value?.content || '')));
 const tplOptions = computed(() => templates.value.map(t => ({ value: t.id, label: `${t.name}（${typeLabel(t.report_type)}）` })));
 
-// 周期筛选选项：从当前类型的报告列表中提取前缀（日报/月报取 YYYY-MM）
-const monthOptions = computed(() => {
-  const keys = [...new Set(reports.value.map(r => periodPrefix(r.period_key)))];
-  return keys.map(k => ({ value: k, label: k }));
-});
+// 日期打点：日报类型下，标出所有已有日报的日期
+const markedDates = computed(() =>
+  curType.value === 'daily' ? reports.value.map(r => r.period_key) : []
+);
+
+// 选日期 → 自动筛选到该日期所在月份（筛选与生成共用同一个选择器）
+function onDatePick(v) {
+  monthFilter.value = v ? v.slice(0, 7) : null;
+  page.value = 1;
+}
 
 const filteredReports = computed(() => {
   if (!monthFilter.value) return reports.value;
@@ -134,10 +140,6 @@ const pagedReports = computed(() => {
   const s = (page.value - 1) * PAGE_SIZE;
   return filteredReports.value.slice(s, s + PAGE_SIZE);
 });
-
-function periodPrefix(key) {
-  return key.length > 7 ? key.slice(0, 7) : key;
-}
 
 async function loadReports() {
   reports.value = await api.get(`/api/reports?type=${curType.value}&limit=500`);
