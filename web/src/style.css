@@ -199,6 +199,7 @@ body {
   margin-bottom: 22px;
 }
 .page-head > div { min-width: 0; }
+.page-head > .seg { flex: 0 0 auto; }
 .page-title { font-size: clamp(22px, 2.1vw, 28px); font-weight: 600; letter-spacing: -0.015em; line-height: 1.25; margin-bottom: 3px; }
 .page-sub { color: var(--ink-faint); font-size: 13px; line-height: 1.55; max-width: 68em; }
 
@@ -482,21 +483,32 @@ label { font-size: 12px; color: var(--ink-sub); display: block; margin-bottom: 4
 /* ===== 壁纸选择器 ===== */
 .seg {
   display: flex;
+  align-items: center;
   gap: 4px;
   background: var(--surface-inset);
   border: 1px solid var(--hairline);
   border-radius: var(--radius-m);
   padding: 3px;
   margin-bottom: 14px;
+  flex-shrink: 0;
+  max-width: 100%;
 }
 
 .seg-btn {
   flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 0;
+  height: 30px;
   border: none;
   background: transparent;
-  padding: 6px 0;
+  padding: 0 12px;
   border-radius: 8px;
   font-size: 13px;
+  line-height: 1.2;
+  white-space: nowrap;
   cursor: pointer;
   color: var(--ink-sub);
   transition: background 0.12s var(--ease);
@@ -1641,7 +1653,6 @@ th { color: var(--ink-faint); font-weight: 500; }
 
 .seg-count {
   display: inline-block;
-  margin-left: 4px;
   font-size: 11px;
   color: var(--ink-faint);
   font-variant-numeric: tabular-nums;
@@ -1982,14 +1993,27 @@ a.dw-link-title:hover { color: var(--accent); }
 
 .todo-toolbar {
   display: flex;
-  gap: 12px;
+  gap: 10px 12px;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
   margin-bottom: 10px;
 }
 
+.todo-toolbar > .seg { flex: 0 0 auto; }
+.todo-toolbar > .seg .seg-btn { padding: 0 14px; }
+
 .todo-tools { display: flex; gap: 8px; align-items: center; }
+
+.todo-tools input { height: 38px; }
+
+.todo-tools .btn {
+  height: 38px;
+  padding: 0 16px;
+  font-size: 13px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
 
 .tagbar { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
 
@@ -2040,7 +2064,10 @@ a.dw-link-title:hover { color: var(--accent); }
 .todo-edit-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 
 /* ===== 便签补充 ===== */
-.notes-bar { display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; margin-bottom: 14px; }
+.notes-bar { display: flex; gap: 10px 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; margin-bottom: 14px; }
+.notes-bar > .seg { flex: 0 0 auto; }
+.notes-bar > .seg .seg-btn { padding: 0 14px; }
+.notes-bar input { height: 38px; flex: 1 1 200px; width: auto; min-width: 0; max-width: 300px; }
 .note-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
 .note-acts.show { opacity: 1; }
 
@@ -2135,7 +2162,7 @@ a.dw-link-title:hover { color: var(--accent); }
 .form-row > .fixed { flex: 0 0 auto; }
 
 /* 便签 / 收集箱工具条输入自适应 */
-.notes-bar input { width: clamp(190px, 24vw, 270px); }
+.notes-bar input { height: 38px; flex: 1 1 200px; width: auto; min-width: 0; max-width: 300px; }
 .inbox-tool-search { width: clamp(180px, 22vw, 240px); }
 
 /* 待办添加行：控件高度统一、窄屏折行 */
@@ -2251,7 +2278,9 @@ a.dw-link-title:hover { color: var(--accent); }
   .batch-bar { flex-wrap: wrap; }
 
   .notes-bar { align-items: stretch; }
-  .notes-bar input { width: 100%; }
+  .notes-bar > .seg { width: 100%; }
+  .notes-bar > .seg .seg-btn { flex: 1; }
+  .notes-bar input { width: 100%; max-width: none; flex: 0 0 auto; }
   .inbox-tool-search { width: 100%; }
   .res-item { flex-direction: column; gap: 10px; padding: 12px 0; }
   .res-main { width: 100%; }
