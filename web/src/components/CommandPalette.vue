@@ -90,6 +90,7 @@ const actions = [
   { kind: '项', label: '打开项目空间', hint: '/', route: '/' },
   { kind: '办', label: '打开待办任务', hint: '/todos', route: '/todos' },
   { kind: '集', label: '打开收集箱', hint: '/inbox', route: '/inbox' },
+  { kind: '料', label: '打开资料库', hint: '/library', route: '/library' },
   { kind: '报', label: '打开报告中心', hint: '/reports', route: '/reports' },
   { kind: '析', label: '打开数据洞察', hint: '/insights', route: '/insights' },
   { kind: '备', label: '打开备忘便签', hint: '/notes', route: '/notes' },
@@ -100,7 +101,7 @@ const groupMeta = {
   projects: { label: '项目', route: '/' },
   todos: { label: '待办', route: '/todos' },
   logs: { label: '记录', route: '/' },
-  links: { label: '资料', route: '/inbox' },
+  links: { label: '收藏', route: '/inbox' },
   notes: { label: '便签', route: '/notes' },
   reports: { label: '报告', route: '/reports' },
   activities: { label: '活动', route: '/ai-radar' }

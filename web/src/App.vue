@@ -81,6 +81,7 @@ const modules = [
   { path: '/', title: '项目空间', label: '项目', icon: '项' },
   { path: '/todos', title: '待办任务', label: '待办', icon: '办' },
   { path: '/inbox', title: '收集箱', label: '收集', icon: '集' },
+  { path: '/library', title: '资料库', label: '资料', icon: '料' },
   { path: '/reports', title: '报告中心', label: '报告', icon: '报' },
   { path: '/insights', title: '数据洞察', label: '洞察', icon: '析' },
   { path: '/notes', title: '备忘便签', label: '备忘', icon: '备' },

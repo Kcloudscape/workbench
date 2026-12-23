@@ -157,6 +157,16 @@ CREATE TABLE IF NOT EXISTS news_items (
   fetched_at TEXT DEFAULT (datetime('now','localtime'))
 );
 
+-- 资料库：接入本机 Markdown 文件夹（只记录路径，不复制文件）
+CREATE TABLE IF NOT EXISTS libraries (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  path TEXT NOT NULL,
+  desc TEXT DEFAULT '',
+  sort INTEGER DEFAULT 0,
+  created_at TEXT DEFAULT (datetime('now','localtime'))
+);
+
 CREATE TABLE IF NOT EXISTS ai_activities (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   platform TEXT NOT NULL,

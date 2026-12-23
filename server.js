@@ -888,6 +888,352 @@ api.get('/wallpapers/bing/:idx', async (req, res) => {
   }
 });
 
+// ============================================================
+// 资料库：接入本机 Markdown 文件夹，卡片式浏览 + 左侧目录切换阅读
+// （只读取文件，不修改/删除；文件夹路径仅保存在本地数据库）
+// ============================================================
+const LIB_TEXT_EXT = new Set(['.md', '.markdown', '.txt']);
+const LIB_SKIP_DIR = new Set(['node_modules', '.git', '.svn', '.hg', '.obsidian', '.trash', '.idea', '.vscode']);
+const LIB_INDEX_NAMES = ['index.md', 'README.md', 'readme.md', '目录.md', '首页.md'];
+const LIB_MAX_DOCS = 3000;
+const LIB_MAX_DEPTH = 8;
+const LIB_MAX_DOC_SIZE = 3 * 1024 * 1024;
+const libCache = new Map();
+
+function libKey(p) {
+  const s = path.resolve(String(p || '')).replace(/[\\/]+$/, '');
+  return process.platform === 'win32' ? s.toLowerCase() : s;
+}
+
+// 相对路径解析到 root 内，越界返回 null
+function libSafeJoin(root, rel) {
+  const r = path.resolve(root);
+  const target = path.resolve(r, String(rel || ''));
+  const a = process.platform === 'win32' ? r.toLowerCase() : r;
+  const b = process.platform === 'win32' ? target.toLowerCase() : target;
+  if (b !== a && !b.startsWith(a + path.sep)) return null;
+  return target;
+}
+
+// 把任意相对路径规范成 a/b/c 形式；越出根目录（.. 过多）返回 null
+function libNormRel(p) {
+  const parts = [];
+  for (const seg of String(p || '').replace(/\\/g, '/').split('/')) {
+    if (!seg || seg === '.') continue;
+    if (seg === '..') {
+      if (!parts.length) return null;
+      parts.pop();
+    } else parts.push(seg);
+  }
+  return parts.join('/');
+}
+
+function libHeading(text, fallback) {
+  const m = String(text || '').match(/^\s{0,3}#\s+(.+?)\s*#*\s*$/m);
+  if (m) {
+    const t = m[1].replace(/[`*_~]/g, '').trim();
+    if (t) return t;
+  }
+  return fallback;
+}
+
+function libNameOf(rel) {
+  return path.basename(rel, path.extname(rel));
+}
+
+function libWordCount(text) {
+  return String(text || '').replace(/\s+/g, '').length;
+}
+
+// 扫描资料夹下的 Markdown / 文本文件
+function libScan(root) {
+  const docs = [];
+  let truncated = false;
+  const walk = (dir, rel, depth) => {
+    if (truncated) return;
+    let entries;
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const ent of entries) {
+      if (ent.name.startsWith('.') || LIB_SKIP_DIR.has(ent.name)) continue;
+      const abs = path.join(dir, ent.name);
+      const relPath = rel ? rel + '/' + ent.name : ent.name;
+      if (ent.isDirectory()) {
+        if (depth + 1 > LIB_MAX_DEPTH) continue;
+        walk(abs, relPath, depth + 1);
+      } else if (ent.isFile() && LIB_TEXT_EXT.has(path.extname(ent.name).toLowerCase())) {
+        let st;
+        try { st = fs.statSync(abs); } catch { continue; }
+        docs.push({ path: relPath, abs, size: st.size, mtime: st.mtimeMs });
+        if (docs.length >= LIB_MAX_DOCS) { truncated = true; return; }
+      }
+    }
+  };
+  walk(root, '', 0);
+  return { docs, truncated };
+}
+
+function libReadText(abs, size) {
+  if (size > LIB_MAX_DOC_SIZE) return '';
+  try { return fs.readFileSync(abs, 'utf8').replace(/^\uFEFF/, ''); } catch { return ''; }
+}
+
+function libDocInfo(d) {
+  const text = libReadText(d.abs, d.size);
+  return {
+    path: d.path,
+    name: path.basename(d.path),
+    title: libHeading(text, libNameOf(d.path)),
+    words: libWordCount(text),
+    size: d.size,
+    mtime: d.mtime
+  };
+}
+
+// 解析 index 里的分节与文档链接（保留目录顺序）
+function libParseIndex(text, indexRel, docSet) {
+  const baseDir = indexRel.includes('/') ? indexRel.slice(0, indexRel.lastIndexOf('/')) : '';
+  const groups = [];
+  const seen = new Set();
+  const order = [];
+  let cur = null;
+  let inFence = false;
+  for (const line of String(text || '').split(/\r?\n/)) {
+    if (/^\s*(```|~~~)/.test(line)) { inFence = !inFence; continue; }
+    if (inFence) continue;
+    const h = line.match(/^\s{0,2}(#{2,4})\s+(.+?)\s*#*\s*$/);
+    if (h) {
+      cur = { title: h[2].replace(/[`*_~]/g, '').trim(), items: [] };
+      groups.push(cur);
+      continue;
+    }
+    const re = /\[([^\]]+)\]\(([^)\s]+)\)/g;
+    let m;
+    while ((m = re.exec(line))) {
+      let href = m[2].trim();
+      if (/^(https?:|mailto:|#)/i.test(href)) continue;
+      href = href.split('#')[0];
+      if (!LIB_TEXT_EXT.has(path.extname(href).toLowerCase())) continue;
+      let dec = href;
+      try { dec = decodeURIComponent(href); } catch { /* 保留原值 */ }
+      const rel = libNormRel(baseDir ? baseDir + '/' + dec : dec);
+      if (!rel || !docSet.has(rel) || seen.has(rel) || rel === indexRel) continue;
+      seen.add(rel);
+      if (!cur) { cur = { title: '', items: [] }; groups.push(cur); }
+      cur.items.push({ path: rel, linkText: m[1].replace(/[`*_~]/g, '').trim() });
+      order.push(rel);
+    }
+  }
+  return { groups: groups.filter(g => g.items.length), order };
+}
+
+// index 第一段普通文字作为资料夹简介
+function libSummaryFromIndex(text) {
+  for (const line of String(text || '').split(/\r?\n/)) {
+    const t = line.trim();
+    if (!t || /^[#>|]/.test(t)) continue;
+    if (/^([-*+])\s/.test(t) || /^[-*_]{3,}$/.test(t)) continue;
+    const plain = t.replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/[`*_>|]/g, '').replace(/\s+/g, ' ').trim();
+    if (plain.length >= 8) return plain.slice(0, 110) + (plain.length > 110 ? '…' : '');
+  }
+  return '';
+}
+
+function libBuildTree(lib) {
+  const root = path.resolve(String(lib.path || ''));
+  let exists = false;
+  let isDir = false;
+  try {
+    const st = fs.statSync(root);
+    exists = true;
+    isDir = st.isDirectory();
+  } catch { /* 路径不存在 */ }
+  const base = {
+    id: lib.id, name: lib.name, path: lib.path, desc: lib.desc || '',
+    exists: exists && isDir, docCount: 0, words: 0, totalSize: 0,
+    mtime: 0, mtimeText: '', summary: lib.desc || '',
+    indexPath: '', indexLabel: '', groups: [], ordered: [], truncated: false
+  };
+  if (!exists || !isDir) return base;
+
+  const { docs, truncated } = libScan(root);
+  const infos = docs.map(libDocInfo);
+  const map = new Map(infos.map(i => [i.path, i]));
+  const idxDoc = LIB_INDEX_NAMES.map(n => docs.find(d => d.path === n)).find(Boolean) || null;
+  const idxText = idxDoc ? libReadText(idxDoc.abs, idxDoc.size) : '';
+
+  const docSet = new Set(infos.map(i => i.path));
+  let groups = [];
+  if (idxDoc && idxText) {
+    const parsed = libParseIndex(idxText, idxDoc.path, docSet);
+    groups = parsed.groups.map(g => ({
+      title: g.title || '目录',
+      items: g.items.map(it => {
+        const info = map.get(it.path);
+        return {
+          path: it.path,
+          label: it.linkText || (info && info.title) || (info && info.name) || it.path,
+          title: (info && info.title) || libNameOf(it.path),
+          words: info ? info.words : 0,
+          mtime: info ? info.mtime : 0
+        };
+      })
+    }));
+  }
+  const listed = new Set(groups.flatMap(g => g.items.map(i => i.path)));
+  const rest = infos
+    .filter(i => !listed.has(i.path) && (!idxDoc || i.path !== idxDoc.path))
+    .sort((a, b) => a.path.localeCompare(b.path, 'zh-Hans-CN'))
+    .map(i => ({ path: i.path, label: i.title || i.name, title: i.title || i.name, words: i.words, mtime: i.mtime }));
+  if (rest.length) groups.push({ title: groups.length ? '其它文档' : '全部文档', items: rest });
+
+  const ordered = groups.flatMap(g => g.items.map(i => ({ path: i.path, label: i.label, title: i.title, words: i.words, mtime: i.mtime })));
+  const mtimes = infos.map(i => i.mtime).filter(Boolean);
+  const latest = mtimes.length ? Math.max(...mtimes) : 0;
+  return {
+    ...base,
+    docCount: infos.length,
+    words: infos.reduce((s, i) => s + i.words, 0),
+    totalSize: infos.reduce((s, i) => s + i.size, 0),
+    mtime: latest,
+    mtimeText: latest ? new Date(latest).toISOString().slice(0, 10) : '',
+    summary: libSummaryFromIndex(idxText) || lib.desc || '',
+    indexPath: idxDoc ? idxDoc.path : '',
+    indexLabel: idxDoc ? libHeading(idxText, '目录索引') : '',
+    groups,
+    ordered,
+    truncated
+  };
+}
+
+function libTree(lib, fresh) {
+  const key = libKey(lib.path) + '|' + lib.name + '|' + (lib.desc || '');
+  const hit = libCache.get(lib.id);
+  if (!fresh && hit && hit.key === key && Date.now() - hit.ts < 20000) return hit.data;
+  const data = libBuildTree(lib);
+  libCache.set(lib.id, { key, ts: Date.now(), data });
+  return data;
+}
+
+function libById(id) {
+  return db.prepare('SELECT * FROM libraries WHERE id = ?').get(Number(id));
+}
+
+// 清理用户粘贴路径时带上的引号/空白
+function libCleanPath(v) {
+  return String(v || '').trim().replace(/^["'\u201c\u201d]+|["'\u201c\u201d]+$/g, '').trim();
+}
+
+api.get('/libraries', (req, res) => {
+  const rows = db.prepare('SELECT * FROM libraries ORDER BY sort, id').all();
+  res.json(rows.map(l => libTree(l, req.query.fresh === '1')));
+});
+
+api.post('/libraries', (req, res) => {
+  const raw = libCleanPath(req.body.path);
+  if (!raw) return res.status(400).json({ error: '请填写文件夹路径' });
+  const abs = path.resolve(raw);
+  let st;
+  try { st = fs.statSync(abs); } catch { return res.status(400).json({ error: '路径不存在：' + abs }); }
+  if (!st.isDirectory()) return res.status(400).json({ error: '这个路径不是文件夹，请填写文件夹路径' });
+  const dup = db.prepare('SELECT * FROM libraries').all().find(l => libKey(l.path) === libKey(abs));
+  if (dup) return res.status(409).json({ error: '这个文件夹已经添加过了（' + dup.name + '）' });
+  const name = String(req.body.name || '').trim().slice(0, 60) || path.basename(abs) || abs;
+  const desc = String(req.body.desc || '').trim().slice(0, 200);
+  const r = db.prepare('INSERT INTO libraries (name, path, desc) VALUES (?, ?, ?)').run(name, abs, desc);
+  res.json(libTree(libById(r.lastInsertRowid), true));
+});
+
+api.put('/libraries/:id', (req, res) => {
+  const lib = libById(req.params.id);
+  if (!lib) return res.status(404).json({ error: '资料夹不存在' });
+  const name = req.body.name !== undefined ? (String(req.body.name).trim().slice(0, 60) || lib.name) : lib.name;
+  const desc = req.body.desc !== undefined ? String(req.body.desc).trim().slice(0, 200) : lib.desc;
+  let newPath = lib.path;
+  if (req.body.path !== undefined) {
+    const raw = libCleanPath(req.body.path);
+    if (!raw) return res.status(400).json({ error: '请填写文件夹路径' });
+    const abs = path.resolve(raw);
+    let st;
+    try { st = fs.statSync(abs); } catch { return res.status(400).json({ error: '路径不存在：' + abs }); }
+    if (!st.isDirectory()) return res.status(400).json({ error: '这个路径不是文件夹' });
+    const dup = db.prepare('SELECT * FROM libraries WHERE id <> ?').all(lib.id).find(l => libKey(l.path) === libKey(abs));
+    if (dup) return res.status(409).json({ error: '这个文件夹已经添加过了（' + dup.name + '）' });
+    newPath = abs;
+  }
+  db.prepare('UPDATE libraries SET name = ?, path = ?, desc = ? WHERE id = ?').run(name, newPath, desc, lib.id);
+  libCache.delete(lib.id);
+  res.json(libTree(libById(lib.id), true));
+});
+
+api.delete('/libraries/:id', (req, res) => {
+  const lib = libById(req.params.id);
+  if (!lib) return res.status(404).json({ error: '资料夹不存在' });
+  db.prepare('DELETE FROM libraries WHERE id = ?').run(lib.id);
+  libCache.delete(lib.id);
+  res.json({ ok: true });
+});
+
+api.get('/libraries/:id/doc', (req, res) => {
+  const lib = libById(req.params.id);
+  if (!lib) return res.status(404).json({ error: '资料夹不存在' });
+  const root = path.resolve(lib.path);
+  const rawRel = String(req.query.path || '');
+  if (!rawRel.trim()) return res.status(400).json({ error: '缺少文档路径' });
+  const rel = libNormRel(rawRel);
+  if (!rel) return res.status(403).json({ error: '路径超出当前资料夹范围' });
+  const abs = libSafeJoin(root, rel);
+  if (!abs) return res.status(403).json({ error: '路径超出当前资料夹范围' });
+  if (!LIB_TEXT_EXT.has(path.extname(abs).toLowerCase())) return res.status(400).json({ error: '只支持 Markdown / 文本文件' });
+  let st;
+  try { st = fs.statSync(abs); } catch { return res.status(404).json({ error: '文档不存在，可能已被移动或删除' }); }
+  if (!st.isFile()) return res.status(404).json({ error: '文档不存在' });
+  if (st.size > LIB_MAX_DOC_SIZE) return res.status(413).json({ error: '文档过大（超过 3MB），无法在工作台内打开' });
+  let content;
+  try { content = fs.readFileSync(abs, 'utf8').replace(/^\uFEFF/, ''); } catch (e) { return res.status(500).json({ error: '读取失败：' + e.message }); }
+  res.json({
+    path: rel,
+    name: path.basename(rel),
+    title: libHeading(content, libNameOf(rel)),
+    content,
+    size: st.size,
+    mtime: st.mtimeMs
+  });
+});
+
+// 资料夹内全文搜索（返回命中文档与上下文片段）
+api.get('/libraries/:id/search', (req, res) => {
+  const lib = libById(req.params.id);
+  if (!lib) return res.status(404).json({ error: '资料夹不存在' });
+  const q = String(req.query.q || '').trim();
+  if (!q) return res.json({ results: [] });
+  const root = path.resolve(lib.path);
+  const { docs } = libScan(root);
+  const lq = q.toLowerCase();
+  const out = [];
+  for (const d of docs) {
+    if (d.size > LIB_MAX_DOC_SIZE) continue;
+    const text = libReadText(d.abs, d.size);
+    const lower = text.toLowerCase();
+    let idx = lower.indexOf(lq);
+    let hits = 0;
+    let snippet = '';
+    while (idx !== -1 && hits < 50) {
+      hits++;
+      if (!snippet) {
+        const start = Math.max(0, idx - 32);
+        const end = Math.min(text.length, idx + lq.length + 46);
+        snippet = (start > 0 ? '…' : '') + text.slice(start, end).replace(/\s+/g, ' ').replace(/[#>*`|]/g, '').trim() + (end < text.length ? '…' : '');
+      }
+      idx = lower.indexOf(lq, idx + lq.length);
+    }
+    const title = libHeading(text, libNameOf(d.path));
+    const titleHit = path.basename(d.path).toLowerCase().includes(lq) || title.toLowerCase().includes(lq);
+    if (hits || titleHit) out.push({ path: d.path, title, hits, snippet });
+  }
+  out.sort((a, b) => b.hits - a.hits || a.path.localeCompare(b.path, 'zh-Hans-CN'));
+  res.json({ results: out.slice(0, 30) });
+});
+
 app.use('/api', api);
 
 // ---------- 静态托管 ----------

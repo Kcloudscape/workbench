@@ -6,11 +6,13 @@ import Inbox from './views/Inbox.vue';
 import Insights from './views/Insights.vue';
 import Notes from './views/Notes.vue';
 import AIRadar from './views/AIRadar.vue';
+import Library from './views/Library.vue';
 
 const routes = [
   { path: '/', name: 'dashboard', component: Dashboard, meta: { title: '项目空间' } },
   { path: '/todos', name: 'todos', component: Todos, meta: { title: '待办任务' } },
   { path: '/inbox', name: 'inbox', component: Inbox, meta: { title: '收集箱' } },
+  { path: '/library', name: 'library', component: Library, meta: { title: '资料库' } },
   { path: '/reports', name: 'reports', component: Reports, meta: { title: '报告中心' } },
   { path: '/insights', name: 'insights', component: Insights, meta: { title: '数据洞察' } },
   { path: '/notes', name: 'notes', component: Notes, meta: { title: '备忘便签' } },
