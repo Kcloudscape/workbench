@@ -6,7 +6,7 @@
           <div class="cp-input-row">
             <span class="cp-mode" :class="mode">{{ mode === 'search' ? '搜' : '记' }}</span>
             <input ref="inputEl" v-model="q" class="cp-input" autofocus
-              :placeholder="mode === 'search' ? '搜索项目 / 待办 / 记录 / 便签 / 报告…' : '一句话记录，如：明天 修改登录超时问题'"
+              :placeholder="mode === 'search' ? '搜索项目 / 待办 / 资料 / 记录 / 便签 / 报告…' : '一句话记录，如：明天 修改登录超时；粘贴链接可存为资料'"
               @keydown="onKey" />
             <button class="cp-switch" :title="'Tab 切换模式'" @click="toggleMode">
               {{ mode === 'search' ? '切到记录' : '切到搜索' }}
@@ -43,15 +43,17 @@
           <div v-else class="cp-body">
             <div class="cp-group-label">解析预览</div>
             <div class="cp-parse">
+              <span v-if="captureIsUrl" class="cp-chip on">链接</span>
               <span v-if="parsed.due" class="cp-chip">日期 {{ parsed.due }}</span>
               <span v-if="parsed.project" class="cp-chip on">项目 {{ parsed.project.name }}</span>
               <span class="cp-chip ghost">内容：{{ parsed.content || '（空）' }}</span>
             </div>
             <div class="cp-capture-btns">
-              <button class="btn primary small" :disabled="!parsed.content" @click="saveTodo">保存为待办</button>
+              <button v-if="captureIsUrl" class="btn primary small" :disabled="capturing" @click="saveResource">{{ capturing ? '收录中…' : '存为资料' }}</button>
+              <button class="btn small" :class="{ primary: !captureIsUrl }" :disabled="!parsed.content" @click="saveTodo">保存为待办</button>
               <button class="btn small" :disabled="!parsed.content" @click="saveNote">保存为便签</button>
             </div>
-            <div class="cp-hint">支持"今天/明天/后天"或 12-25 格式日期；内容中包含项目名会自动关联</div>
+            <div class="cp-hint">支持"今天/明天/后天"或 12-25 格式日期；内容中包含项目名会自动关联；粘贴链接可存到收集箱</div>
           </div>
 
           <footer class="cp-foot">
@@ -77,8 +79,9 @@ const mode = ref('search');
 const q = ref('');
 const sel = ref(0);
 const inputEl = ref(null);
-const results = ref({ projects: [], todos: [], logs: [], notes: [], reports: [], activities: [] });
+const results = ref({ projects: [], todos: [], logs: [], notes: [], reports: [], activities: [], links: [] });
 const projects = ref([]);
+const capturing = ref(false);
 let debounceTimer = null;
 let searchSeq = 0;
 
@@ -86,6 +89,7 @@ const actions = [
   { kind: 'op', label: '每日打卡', hint: '生成昨日日报', run: 'checkin' },
   { kind: '项', label: '打开项目空间', hint: '/', route: '/' },
   { kind: '办', label: '打开待办任务', hint: '/todos', route: '/todos' },
+  { kind: '集', label: '打开收集箱', hint: '/inbox', route: '/inbox' },
   { kind: '报', label: '打开报告中心', hint: '/reports', route: '/reports' },
   { kind: '析', label: '打开数据洞察', hint: '/insights', route: '/insights' },
   { kind: '备', label: '打开备忘便签', hint: '/notes', route: '/notes' },
@@ -96,6 +100,7 @@ const groupMeta = {
   projects: { label: '项目', route: '/' },
   todos: { label: '待办', route: '/todos' },
   logs: { label: '记录', route: '/' },
+  links: { label: '资料', route: '/inbox' },
   notes: { label: '便签', route: '/notes' },
   reports: { label: '报告', route: '/reports' },
   activities: { label: '活动', route: '/ai-radar' }
@@ -125,8 +130,15 @@ function shapeResults(raw) {
   r.notes = (raw.notes || []).map(n => ({ ...n, display: n.content.slice(0, 60), sub: n.updated_at }));
   r.reports = (raw.reports || []).map(rp => ({ ...rp, display: rp.title, sub: rp.period_key }));
   r.activities = (raw.activities || []).map(a => ({ ...a, display: a.title, sub: a.platform }));
+  r.links = (raw.links || []).map(l => ({ ...l, display: l.title, sub: l.url || l.summary }));
   return r;
 }
+
+// 记录模式下识别纯链接
+const captureIsUrl = computed(() => {
+  const t = q.value.trim();
+  return /^https?:\/\/\S+$/i.test(t) || /^www\.[^\s]+$/i.test(t);
+});
 
 // 一句话解析：日期关键词 + 项目名匹配
 const parsed = computed(() => {
@@ -188,7 +200,7 @@ function close() {
   open.value = false;
   q.value = '';
   mode.value = 'search';
-  results.value = { projects: [], todos: [], logs: [], notes: [], reports: [], activities: [] };
+  results.value = { projects: [], todos: [], logs: [], notes: [], reports: [], activities: [], links: [] };
   emit('close');
 }
 
@@ -228,11 +240,24 @@ async function saveNote() {
   close();
 }
 
+async function saveResource() {
+  if (!captureIsUrl.value || capturing.value) return;
+  capturing.value = true;
+  try {
+    await api.post('/api/inbox', { url: q.value.trim() });
+    close();
+  } catch (e) {
+    alert(e.message);
+  } finally {
+    capturing.value = false;
+  }
+}
+
 function onKey(e) {
   if (e.key === 'Tab') { e.preventDefault(); toggleMode(); return; }
   if (e.key === 'Escape') { close(); return; }
   if (mode.value === 'capture') {
-    if (e.key === 'Enter') { e.preventDefault(); saveTodo(); }
+    if (e.key === 'Enter') { e.preventDefault(); if (captureIsUrl.value) saveResource(); else saveTodo(); }
     return;
   }
   if (e.key === 'ArrowDown') { e.preventDefault(); sel.value = Math.min(sel.value + 1, flatCount.value - 1); }

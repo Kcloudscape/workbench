@@ -75,6 +75,10 @@ CREATE TABLE IF NOT EXISTS notes (
   content TEXT NOT NULL,
   pinned INTEGER DEFAULT 0,
   color TEXT DEFAULT '',
+  tags TEXT DEFAULT '',
+  project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL,
+  archived INTEGER DEFAULT 0,
+  deleted_at TEXT,
   created_at TEXT DEFAULT (datetime('now','localtime')),
   updated_at TEXT DEFAULT (datetime('now','localtime'))
 );
@@ -96,8 +100,30 @@ CREATE TABLE IF NOT EXISTS todos (
   priority INTEGER DEFAULT 1,
   done INTEGER DEFAULT 0,
   done_date TEXT,
+  tags TEXT DEFAULT '',
+  repeat TEXT DEFAULT '',
   created_at TEXT DEFAULT (datetime('now','localtime')),
   updated_at TEXT DEFAULT (datetime('now','localtime'))
+);
+
+CREATE TABLE IF NOT EXISTS milestones (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  done INTEGER DEFAULT 0,
+  done_date TEXT,
+  sort INTEGER DEFAULT 0,
+  created_at TEXT DEFAULT (datetime('now','localtime'))
+);
+
+CREATE TABLE IF NOT EXISTS links (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL,
+  kind TEXT DEFAULT 'quick',
+  title TEXT NOT NULL,
+  url TEXT DEFAULT '',
+  summary TEXT DEFAULT '',
+  created_at TEXT DEFAULT (datetime('now','localtime'))
 );
 
 CREATE TABLE IF NOT EXISTS novels (
@@ -155,10 +181,22 @@ CREATE INDEX IF NOT EXISTS idx_logs_project ON project_logs(project_id);
 CREATE INDEX IF NOT EXISTS idx_reports_period ON reports(report_type, period_key);
 CREATE INDEX IF NOT EXISTS idx_news_published ON news_items(published_at);
 CREATE INDEX IF NOT EXISTS idx_todos_done ON todos(done, due_date);
+CREATE INDEX IF NOT EXISTS idx_links_kind ON links(kind, project_id);
+CREATE INDEX IF NOT EXISTS idx_milestones_project ON milestones(project_id);
 `);
 
-// 旧库迁移：notes 补 color 列；清理已下线的 analyses 表
-try { db.exec("ALTER TABLE notes ADD COLUMN color TEXT DEFAULT ''"); } catch (e) { /* 列已存在 */ }
+// 旧库迁移：notes 补列；todos 补列；清理已下线的 analyses 表
+for (const sql of [
+  "ALTER TABLE notes ADD COLUMN color TEXT DEFAULT ''",
+  "ALTER TABLE notes ADD COLUMN tags TEXT DEFAULT ''",
+  "ALTER TABLE notes ADD COLUMN project_id INTEGER",
+  "ALTER TABLE notes ADD COLUMN archived INTEGER DEFAULT 0",
+  "ALTER TABLE notes ADD COLUMN deleted_at TEXT",
+  "ALTER TABLE todos ADD COLUMN tags TEXT DEFAULT ''",
+  "ALTER TABLE todos ADD COLUMN repeat TEXT DEFAULT ''"
+]) {
+  try { db.exec(sql); } catch (e) { /* 列已存在 */ }
+}
 try { db.exec('DROP TABLE IF EXISTS analyses'); } catch (e) { /* 忽略 */ }
 
 // 预置 AI 平台
@@ -188,6 +226,24 @@ const defaultTemplates = [
 
 ---
 > 本日报由工作台根据改动记录自动生成。`
+  },
+  {
+    name: '默认周报模板', report_type: 'weekly', is_default: 1,
+    content: `# 工作周报 · {{period}}
+
+## 本周概况
+
+- 改动记录：{{count}} 条
+- 涉及项目：{{projectCount}} 个
+
+{{sections}}
+
+## 项目当前状态
+
+{{projectsOverview}}
+
+---
+> 本周报由工作台根据改动记录自动生成。`
   },
   {
     name: '默认月报模板', report_type: 'monthly', is_default: 1,
@@ -237,6 +293,12 @@ const tplCount = db.prepare('SELECT COUNT(*) AS c FROM report_templates').get();
 if (tplCount.c === 0) {
   const ins = db.prepare('INSERT INTO report_templates (name, report_type, content, is_default) VALUES (?, ?, ?, ?)');
   for (const t of defaultTemplates) ins.run(t.name, t.report_type, t.content, t.is_default);
+}
+// 旧库补周报模板
+const weeklyTplCount = db.prepare("SELECT COUNT(*) AS c FROM report_templates WHERE report_type = 'weekly'").get().c;
+if (weeklyTplCount === 0) {
+  db.prepare('INSERT INTO report_templates (name, report_type, content, is_default) VALUES (?, ?, ?, 1)')
+    .run('默认周报模板', 'weekly', defaultTemplates.find(t => t.report_type === 'weekly').content);
 }
 
 module.exports = db;

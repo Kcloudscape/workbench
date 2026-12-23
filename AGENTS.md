@@ -26,6 +26,17 @@
 | POST | `/projects/ensure` | 按名称注册，**不存在则创建**。body: `{ "name": "xx1项目", "description": "可选", "status": "建设中", "progress": 0 }` → 返回项目对象（含 id） |
 | PUT | `/projects/:id` | 更新。body 可含 `status`（建设中/修改中/已完成/暂停）、`progress`(0-100)、`description` |
 
+### 里程碑（项目节点）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/projects/:id/workspace` | 一次取回项目工作台全部数据：`{ project, logs, todos, notes, milestones, links, reports }` |
+| POST | `/milestones` | 新增里程碑。body: `{ "project_id": 1, "title": "完成登录模块" }` |
+| PUT | `/milestones/:id` | 更新/勾选。body: `{ "done": true }`（勾选时自动写入完成日期，并按完成比例同步项目 `progress`） |
+| DELETE | `/milestones/:id` | 删除里程碑 |
+
+> 给项目拆分阶段目标时写里程碑，项目进度会按里程碑完成率自动回写，无需手算 `progress`。
+
 ### 改动记录
 
 | 方法 | 路径 | 说明 |
@@ -40,9 +51,9 @@
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/templates?type=daily` | 取模板（type: daily/monthly/quarterly/yearly），看 `content` 字段里的占位符与格式要求 |
+| GET | `/templates?type=daily` | 取模板（type: daily/weekly/monthly/quarterly/yearly），看 `content` 字段里的占位符与格式要求 |
 | POST | `/reports` | **提交 agent 组装好的报告**。body: `{ "report_type": "daily", "date": "2026-12-16", "title": "工作日报 · 2026-12-16", "content": "完整 Markdown 正文" }`，同类型同周期重复提交会覆盖 |
-| GET | `/reports?type=daily` | 报告列表 |
+| GET | `/reports?type=weekly` | 报告列表。`report_type` 取值：`daily` / `weekly`（周报，`date` 传该周周一，或周期键 `2026-12-14`）/ `monthly`（`YYYY-MM`）/ `quarterly`（`YYYY-Qn`）/ `yearly`（`YYYY`） |
 | POST | `/reports/generate` | 让工作台服务端按模板自动聚合生成（不想自己组装时用）。body: `{ "type": "daily", "date": "2026-12-16" }` |
 
 ### 待办任务
@@ -51,9 +62,32 @@
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| POST | `/todos` | 新增待办。body: `{ "content": "修复登录超时", "due_date": "2026-12-25", "project_id": 1, "priority": 2 }`，`priority`: 0 低 / 1 中 / 2 高，`due_date` 可选 |
-| GET | `/todos` | 待办列表（含关联项目名） |
-| PUT | `/todos/:id` | 更新（可改内容/日期/优先级，`done: true` 标记完成） |
+| POST | `/todos` | 新增待办。body: `{ "content": "修复登录超时", "due_date": "2026-12-25", "project_id": 1, "priority": 2, "tags": "bug,后端", "repeat": "weekly" }`，`priority`: 0 低 / 1 中 / 2 高，`due_date` 可选，`tags` 逗号分隔，`repeat`: `""`/`daily`/`weekly`/`monthly` |
+| GET | `/todos` | 待办列表（含关联项目名）。`?done=0` 未完成 / `?done=1` 已完成 |
+| PUT | `/todos/:id` | 更新（内容/日期/优先级/标签/重复，`done: true` 标记完成）。重复待办完成时会自动生成下一次 |
+| DELETE | `/todos/:id` | 删除待办 |
+
+### 便签
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/notes` | 便签列表（默认不含已删除与回收站）。`?trash=1` 查回收站 |
+| POST | `/notes` | 新增便签。body: `{ "content": "…", "tags": "灵感,排期", "project_id": 1, "color": "" }` |
+| PUT | `/notes/:id` | 更新。body 可含 `content` / `tags` / `project_id` / `color` / `pinned` / `archived` / `restore` |
+| DELETE | `/notes/:id` | 软删除进回收站；`?force=1` 彻底删除 |
+
+### 收集箱与快捷入口
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/links?scope=global&kind=quick` | 快捷入口（`kind=quick`）或全部（`kind=inbox` 为收集箱资料）。`project_id=1` 取项目资料链接 |
+| POST | `/links` | 新增快捷入口/项目链接。body: `{ "title": "…", "url": "https://…", "project_id": 1 }` |
+| DELETE | `/links/:id` | 删除链接 |
+| GET | `/inbox` | 收集箱列表（含关联项目名） |
+| POST | `/inbox` | 收录资料。body: `{ "url": "https://…" }` 自动抓标题与摘要；或 `{ "text": "第一行标题\n其余内容" }` 存文字片段；`project_id` 可选 |
+| PUT | `/inbox/:id` | 修改归属项目 `{ "project_id": 1 }` |
+| POST | `/inbox/:id/to-todo` | 把资料转为待办 |
+| POST | `/inbox/:id/to-note` | 把资料转为便签 |
 
 ### AI 活动雷达（活动聚合）
 
@@ -76,7 +110,7 @@
 
 - 不要直接读写工作台数据库文件（`data/workbench.db`），一切通过 API。
 - 所有日期使用本地日期，格式 `YYYY-MM-DD`。
-- 日报对应"前一天"（今天打卡生成昨天的日报），月报按自然月、季报按自然季、年报按自然年。
+- 日报对应"前一天"（今天打卡生成昨天的日报），周报对应上一个自然周（周一为起止首日，启动时自动补跑上周周报），月报按自然月、季报按自然季、年报按自然年。
 - 项目名称保持与用户称呼一致，作为唯一标识。
 
 ## 五、示例：一次完整联动

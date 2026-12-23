@@ -2,12 +2,103 @@ const express = require('express');
 const fs = require('fs');
 const path = require('path');
 const db = require('./src/db');
-const { generateReport, periodInfo, todayStr, checkinStreak } = require('./src/report');
+const { generateReport, periodInfo, todayStr, addDays, weekStart, checkinStreak } = require('./src/report');
 
 const app = express();
 app.use(express.json({ limit: '2mb' }));
 
 const api = express.Router();
+
+const REPORT_TYPES = ['daily', 'weekly', 'monthly', 'quarterly', 'yearly'];
+const TODO_REPEATS = ['', 'daily', 'weekly', 'monthly'];
+
+// 标签统一为逗号分隔字符串
+function cleanTags(tags) {
+  if (!tags) return '';
+  if (Array.isArray(tags)) tags = tags.join(',');
+  return String(tags).split(/[,，]/).map(s => s.trim()).filter(Boolean).slice(0, 8).join(',');
+}
+
+function cleanRepeat(v) {
+  const s = String(v || '').trim();
+  return TODO_REPEATS.includes(s) ? s : '';
+}
+
+// 链接规范化：补全协议并校验
+function normalizeUrl(input) {
+  let s = String(input || '').trim();
+  if (!s) return '';
+  if (!/^https?:\/\//i.test(s)) s = 'https://' + s;
+  try {
+    const u = new URL(s);
+    if (!u.hostname.includes('.')) return '';
+    return u.href;
+  } catch { return ''; }
+}
+
+function hostOf(url) {
+  try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return ''; }
+}
+
+function decodeEntities(s) {
+  return String(s || '')
+    .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&nbsp;/g, ' ')
+    .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16)))
+    .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)));
+}
+
+// 从 HTML 里提取标题与描述（不引第三方依赖）
+function extractMeta(html) {
+  const title = decodeEntities((html.match(/<title[^>]*>([\s\S]*?)<\/title>/i) || [])[1] || '').replace(/\s+/g, ' ').trim();
+  let desc = '';
+  const metas = html.match(/<meta\b[^>]*>/gi) || [];
+  for (const tag of metas) {
+    const name = (tag.match(/\b(?:name|property)\s*=\s*["']([^"']+)["']/i) || [])[1] || '';
+    if (/^(description|og:description|twitter:description)$/i.test(name.trim())) {
+      desc = decodeEntities((tag.match(/\bcontent\s*=\s*["']([^"']*)["']/i) || [])[1] || '').replace(/\s+/g, ' ').trim();
+      if (desc) break;
+    }
+  }
+  return { title: title.slice(0, 120), summary: desc.slice(0, 240) };
+}
+
+async function fetchLinkMeta(url) {
+  try {
+    const r = await fetch(url, {
+      redirect: 'follow',
+      signal: AbortSignal.timeout(6000),
+      headers: { 'User-Agent': 'Mozilla/5.0 (compatible; PersonalWorkbench/1.0)' }
+    });
+    if (!r.ok) return null;
+    const ct = r.headers.get('content-type') || '';
+    if (!ct.includes('html')) return null;
+    const html = (await r.text()).slice(0, 200000);
+    return extractMeta(html);
+  } catch { return null; }
+}
+
+function syncProgressFromMilestones(projectId) {
+  const total = db.prepare('SELECT COUNT(*) AS c FROM milestones WHERE project_id = ?').get(projectId).c;
+  if (!total) return;
+  const done = db.prepare('SELECT COUNT(*) AS c FROM milestones WHERE project_id = ? AND done = 1').get(projectId).c;
+  db.prepare("UPDATE projects SET progress = ?, updated_at = datetime('now','localtime') WHERE id = ?")
+    .run(Math.round((done / total) * 100), projectId);
+}
+
+function nextRepeatDate(baseDate, repeat) {
+  const d = new Date((baseDate || todayStr()) + 'T00:00:00');
+  if (repeat === 'daily') d.setDate(d.getDate() + 1);
+  else if (repeat === 'weekly') d.setDate(d.getDate() + 7);
+  else if (repeat === 'monthly') {
+    const day = d.getDate();
+    d.setDate(1);
+    d.setMonth(d.getMonth() + 1);
+    const last = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+    d.setDate(Math.min(day, last));
+  }
+  return todayStr(d);
+}
 
 // ---------- 项目 ----------
 api.get('/projects', (req, res) => {
@@ -15,7 +106,10 @@ api.get('/projects', (req, res) => {
     SELECT p.*,
       (SELECT title FROM project_logs pl WHERE pl.project_id = p.id ORDER BY pl.log_date DESC, pl.id DESC LIMIT 1) AS latest_log_title,
       (SELECT log_date FROM project_logs pl WHERE pl.project_id = p.id ORDER BY pl.log_date DESC, pl.id DESC LIMIT 1) AS latest_log_date,
-      (SELECT COUNT(*) FROM project_logs pl WHERE pl.project_id = p.id) AS log_count
+      (SELECT COUNT(*) FROM project_logs pl WHERE pl.project_id = p.id) AS log_count,
+      (SELECT COUNT(*) FROM milestones m WHERE m.project_id = p.id) AS milestone_total,
+      (SELECT COUNT(*) FROM milestones m WHERE m.project_id = p.id AND m.done = 1) AS milestone_done,
+      (SELECT COUNT(*) FROM todos t WHERE t.project_id = p.id AND t.done = 0) AS open_todos
     FROM projects p ORDER BY p.sort, p.id
   `).all();
   res.json(projects);
@@ -64,6 +158,73 @@ api.put('/projects/:id', (req, res) => {
 
 api.delete('/projects/:id', (req, res) => {
   db.prepare('DELETE FROM projects WHERE id = ?').run(req.params.id);
+  res.json({ ok: true });
+});
+
+// ---------- 项目工作台（抽屉聚合） ----------
+api.get('/projects/:id/workspace', (req, res) => {
+  const p = db.prepare('SELECT * FROM projects WHERE id = ?').get(req.params.id);
+  if (!p) return res.status(404).json({ error: '项目不存在' });
+  const logs = db.prepare('SELECT * FROM project_logs WHERE project_id = ? ORDER BY log_date DESC, id DESC').all(p.id);
+  const todos = db.prepare(`
+    SELECT t.*, p.name AS project_name FROM todos t LEFT JOIN projects p ON p.id = t.project_id
+    WHERE t.project_id = ? ORDER BY t.done, t.due_date IS NULL, t.due_date, t.priority DESC, t.id DESC
+  `).all(p.id);
+  const notes = db.prepare(`
+    SELECT n.*, p.name AS project_name FROM notes n LEFT JOIN projects p ON p.id = n.project_id
+    WHERE n.project_id = ? AND n.deleted_at IS NULL ORDER BY n.pinned DESC, n.updated_at DESC
+  `).all(p.id);
+  const milestones = db.prepare('SELECT * FROM milestones WHERE project_id = ? ORDER BY sort, id').all(p.id);
+  const links = db.prepare(`
+    SELECT l.*, p.name AS project_name FROM links l LEFT JOIN projects p ON p.id = l.project_id
+    WHERE l.project_id = ? ORDER BY l.kind, l.created_at DESC, l.id DESC
+  `).all(p.id);
+  // 相关报告：改动记录日期落在报告周期内的
+  const dates = logs.map(l => l.log_date).sort();
+  const allReports = db.prepare('SELECT id, report_type, period_key, title, generated_at FROM reports ORDER BY period_key DESC').all();
+  const reports = dates.length ? allReports.filter(r => {
+    const [start, end] = reportRange(r.report_type, r.period_key);
+    return dates.some(d => d >= start && d <= end);
+  }) : [];
+  const project = db.prepare(`
+    SELECT p.*,
+      (SELECT COUNT(*) FROM project_logs pl WHERE pl.project_id = p.id) AS log_count,
+      (SELECT COUNT(DISTINCT log_date) FROM project_logs pl WHERE pl.project_id = p.id) AS active_days,
+      (SELECT MAX(log_date) FROM project_logs pl WHERE pl.project_id = p.id) AS latest_log_date,
+      (SELECT COUNT(*) FROM todos t WHERE t.project_id = p.id AND t.done = 0) AS open_todos
+    FROM projects p WHERE p.id = ?
+  `).get(p.id);
+  res.json({ project, logs, todos, notes, milestones, links, reports });
+});
+
+// ---------- 里程碑 ----------
+api.post('/milestones', (req, res) => {
+  const { project_id, title } = req.body || {};
+  if (!project_id) return res.status(400).json({ error: '缺少项目' });
+  if (!title || !String(title).trim()) return res.status(400).json({ error: '里程碑不能为空' });
+  const r = db.prepare('INSERT INTO milestones (project_id, title) VALUES (?, ?)').run(project_id, String(title).trim());
+  syncProgressFromMilestones(project_id);
+  res.json(db.prepare('SELECT * FROM milestones WHERE id = ?').get(r.lastInsertRowid));
+});
+
+api.put('/milestones/:id', (req, res) => {
+  const row = db.prepare('SELECT * FROM milestones WHERE id = ?').get(req.params.id);
+  if (!row) return res.status(404).json({ error: '里程碑不存在' });
+  const b = req.body || {};
+  const done = b.done === undefined ? row.done : (b.done ? 1 : 0);
+  db.prepare(`UPDATE milestones SET title = ?, done = ?,
+    done_date = CASE WHEN ? = 1 THEN COALESCE(done_date, date('now','localtime')) ELSE NULL END WHERE id = ?`)
+    .run(b.title !== undefined ? String(b.title).trim() : row.title, done, done, row.id);
+  syncProgressFromMilestones(row.project_id);
+  res.json(db.prepare('SELECT * FROM milestones WHERE id = ?').get(row.id));
+});
+
+api.delete('/milestones/:id', (req, res) => {
+  const row = db.prepare('SELECT * FROM milestones WHERE id = ?').get(req.params.id);
+  if (row) {
+    db.prepare('DELETE FROM milestones WHERE id = ?').run(row.id);
+    syncProgressFromMilestones(row.project_id);
+  }
   res.json({ ok: true });
 });
 
@@ -130,6 +291,7 @@ api.delete('/logs/:id', (req, res) => {
 // 报告周期 → 改动记录日期范围
 function reportRange(t, key) {
   if (t === 'daily') return [key, key];
+  if (t === 'weekly') return [key, addDays(key, 6)];
   if (t === 'monthly') {
     const [y, m] = key.split('-').map(Number);
     const last = new Date(y, m, 0).getDate();
@@ -183,13 +345,13 @@ api.delete('/reports/:id', (req, res) => {
 // agent/用户直接提交报告内容（按类型+周期 upsert）
 api.post('/reports', (req, res) => {
   const { report_type, date, period_key, title, content } = req.body || {};
-  if (!['daily', 'monthly', 'quarterly', 'yearly'].includes(report_type)) {
+  if (!REPORT_TYPES.includes(report_type)) {
     return res.status(400).json({ error: '报告类型不合法' });
   }
   if (!content || !String(content).trim()) return res.status(400).json({ error: '报告内容不能为空' });
   let refDate = date;
   if (!refDate && period_key) {
-    if (report_type === 'daily') refDate = period_key;
+    if (report_type === 'daily' || report_type === 'weekly') refDate = period_key;
     else if (report_type === 'monthly') refDate = `${period_key}-15`;
     else if (report_type === 'quarterly') {
       const m = (Number(period_key.split('-Q')[1]) - 1) * 3 + 2;
@@ -210,7 +372,7 @@ api.post('/reports', (req, res) => {
 
 api.post('/reports/generate', (req, res) => {
   const { type = 'daily', date } = req.body || {};
-  if (!['daily', 'monthly', 'quarterly', 'yearly'].includes(type)) {
+  if (!REPORT_TYPES.includes(type)) {
     return res.status(400).json({ error: '报告类型不合法' });
   }
   const refDate = date || todayStr();
@@ -264,29 +426,153 @@ api.post('/checkin', (req, res) => {
 });
 
 // ---------- 备忘便签 ----------
+// 默认返回未删除的便签（含已归档，前端按 archived 分组）；?trash=1 返回回收站
 api.get('/notes', (req, res) => {
-  res.json(db.prepare('SELECT * FROM notes ORDER BY pinned DESC, updated_at DESC').all());
+  const trash = req.query.trash === '1';
+  let sql = `SELECT n.*, p.name AS project_name FROM notes n LEFT JOIN projects p ON p.id = n.project_id`;
+  sql += trash ? ' WHERE n.deleted_at IS NOT NULL' : ' WHERE n.deleted_at IS NULL';
+  sql += ' ORDER BY n.pinned DESC, n.updated_at DESC';
+  res.json(db.prepare(sql).all());
 });
 
 api.post('/notes', (req, res) => {
-  const { content, color = '' } = req.body || {};
+  const { content, color = '', tags = '', project_id = null } = req.body || {};
   if (!content || !String(content).trim()) return res.status(400).json({ error: '便签内容不能为空' });
-  const r = db.prepare('INSERT INTO notes (content, color) VALUES (?, ?)').run(String(content).trim(), color);
-  res.json(db.prepare('SELECT * FROM notes WHERE id = ?').get(r.lastInsertRowid));
+  const r = db.prepare('INSERT INTO notes (content, color, tags, project_id) VALUES (?, ?, ?, ?)')
+    .run(String(content).trim(), color, cleanTags(tags), project_id || null);
+  res.json(db.prepare('SELECT n.*, p.name AS project_name FROM notes n LEFT JOIN projects p ON p.id = n.project_id WHERE n.id = ?').get(r.lastInsertRowid));
 });
 
 api.put('/notes/:id', (req, res) => {
   const row = db.prepare('SELECT * FROM notes WHERE id = ?').get(req.params.id);
   if (!row) return res.status(404).json({ error: '便签不存在' });
   const b = req.body || {};
-  db.prepare("UPDATE notes SET content = ?, color = ?, pinned = ?, updated_at = datetime('now','localtime') WHERE id = ?")
-    .run(b.content ?? row.content, b.color ?? row.color, b.pinned === undefined ? row.pinned : (b.pinned ? 1 : 0), row.id);
-  res.json(db.prepare('SELECT * FROM notes WHERE id = ?').get(row.id));
+  const next = {
+    content: b.content !== undefined ? String(b.content).trim() : row.content,
+    color: b.color !== undefined ? b.color : row.color,
+    tags: b.tags !== undefined ? cleanTags(b.tags) : (row.tags || ''),
+    pinned: b.pinned === undefined ? row.pinned : (b.pinned ? 1 : 0),
+    archived: b.archived === undefined ? row.archived : (b.archived ? 1 : 0),
+    project_id: b.project_id === undefined ? row.project_id : (b.project_id || null),
+    deleted_at: b.restore ? null : row.deleted_at
+  };
+  db.prepare(`UPDATE notes SET content = ?, color = ?, tags = ?, pinned = ?, archived = ?, project_id = ?, deleted_at = ?,
+    updated_at = datetime('now','localtime') WHERE id = ?`)
+    .run(next.content, next.color, next.tags, next.pinned, next.archived, next.project_id, next.deleted_at, row.id);
+  res.json(db.prepare('SELECT n.*, p.name AS project_name FROM notes n LEFT JOIN projects p ON p.id = n.project_id WHERE n.id = ?').get(row.id));
 });
 
 api.delete('/notes/:id', (req, res) => {
-  db.prepare('DELETE FROM notes WHERE id = ?').run(req.params.id);
+  if (req.query.force === '1') {
+    db.prepare('DELETE FROM notes WHERE id = ?').run(req.params.id);
+  } else {
+    // 软删除进回收站
+    db.prepare("UPDATE notes SET deleted_at = datetime('now','localtime') WHERE id = ? AND deleted_at IS NULL").run(req.params.id);
+  }
   res.json({ ok: true });
+});
+
+// ---------- 快捷入口 & 收集箱（links 表：kind=quick 快捷入口 / kind=inbox 收集资料） ----------
+api.get('/links', (req, res) => {
+  const { project_id, kind, scope } = req.query;
+  let sql = `SELECT l.*, p.name AS project_name FROM links l LEFT JOIN projects p ON p.id = l.project_id WHERE 1=1`;
+  const args = [];
+  if (scope === 'global') sql += ' AND l.project_id IS NULL';
+  if (project_id) { sql += ' AND l.project_id = ?'; args.push(project_id); }
+  if (kind) { sql += ' AND l.kind = ?'; args.push(kind); }
+  sql += ' ORDER BY l.created_at DESC, l.id DESC';
+  res.json(db.prepare(sql).all(...args));
+});
+
+api.post('/links', (req, res) => {
+  const { title = '', url, project_id = null, kind = 'quick' } = req.body || {};
+  const norm = normalizeUrl(url);
+  if (!norm) return res.status(400).json({ error: '请输入正确的链接地址' });
+  const t = String(title || '').trim() || hostOf(norm);
+  const r = db.prepare('INSERT INTO links (project_id, kind, title, url) VALUES (?, ?, ?, ?)')
+    .run(project_id || null, kind === 'inbox' ? 'inbox' : 'quick', t, norm);
+  res.json(db.prepare('SELECT l.*, p.name AS project_name FROM links l LEFT JOIN projects p ON p.id = l.project_id WHERE l.id = ?').get(r.lastInsertRowid));
+});
+
+api.put('/links/:id', (req, res) => {
+  const row = db.prepare('SELECT * FROM links WHERE id = ?').get(req.params.id);
+  if (!row) return res.status(404).json({ error: '链接不存在' });
+  const b = req.body || {};
+  const url = b.url !== undefined ? normalizeUrl(b.url) : row.url;
+  if (b.url !== undefined && !url) return res.status(400).json({ error: '链接格式不正确' });
+  db.prepare('UPDATE links SET title = ?, url = ?, project_id = ?, summary = ? WHERE id = ?')
+    .run(b.title !== undefined ? String(b.title).trim() || row.title : row.title, url || row.url,
+      b.project_id === undefined ? row.project_id : (b.project_id || null),
+      b.summary !== undefined ? String(b.summary) : row.summary, row.id);
+  res.json(db.prepare('SELECT l.*, p.name AS project_name FROM links l LEFT JOIN projects p ON p.id = l.project_id WHERE l.id = ?').get(row.id));
+});
+
+api.delete('/links/:id', (req, res) => {
+  db.prepare('DELETE FROM links WHERE id = ?').run(req.params.id);
+  res.json({ ok: true });
+});
+
+api.get('/inbox', (req, res) => {
+  res.json(db.prepare(`
+    SELECT l.*, p.name AS project_name FROM links l LEFT JOIN projects p ON p.id = l.project_id
+    WHERE l.kind = 'inbox' ORDER BY l.created_at DESC, l.id DESC
+  `).all());
+});
+
+// 收录：粘贴链接自动抓标题/摘要；纯文字作为片段保存
+api.post('/inbox', async (req, res) => {
+  let { url = '', text = '', project_id = null } = req.body || {};
+  let normUrl = '';
+  if (url && String(url).trim()) normUrl = normalizeUrl(url);
+  else if (text && /^https?:\/\/\S+$/i.test(String(text).trim())) normUrl = normalizeUrl(text);
+  if (url && String(url).trim() && !normUrl) return res.status(400).json({ error: '链接格式不正确' });
+  if (!normUrl && (!text || !String(text).trim())) return res.status(400).json({ error: '请粘贴链接或输入一段资料' });
+
+  let title = '', summary = '';
+  if (normUrl) {
+    const meta = await fetchLinkMeta(normUrl);
+    title = (meta && meta.title) || hostOf(normUrl);
+    summary = (meta && meta.summary) || '';
+    if (text && String(text).trim()) {
+      const extra = String(text).trim();
+      if (!/^https?:\/\/\S+$/i.test(extra)) summary = [extra, summary].filter(Boolean).join(' · ').slice(0, 240);
+    }
+  } else {
+    const t = String(text).trim();
+    const lines = t.split('\n').map(s => s.trim()).filter(Boolean);
+    title = (lines[0] || t).slice(0, 80);
+    summary = (lines.length > 1 ? lines.slice(1).join(' ') : '').slice(0, 240);
+  }
+  const r = db.prepare("INSERT INTO links (project_id, kind, title, url, summary) VALUES (?, 'inbox', ?, ?, ?)")
+    .run(project_id || null, title, normUrl, summary);
+  res.json(db.prepare('SELECT l.*, p.name AS project_name FROM links l LEFT JOIN projects p ON p.id = l.project_id WHERE l.id = ?').get(r.lastInsertRowid));
+});
+
+api.put('/inbox/:id', (req, res) => {
+  const row = db.prepare("SELECT * FROM links WHERE id = ? AND kind = 'inbox'").get(req.params.id);
+  if (!row) return res.status(404).json({ error: '资料不存在' });
+  const b = req.body || {};
+  db.prepare('UPDATE links SET project_id = ? WHERE id = ?')
+    .run(b.project_id === undefined ? row.project_id : (b.project_id || null), row.id);
+  res.json(db.prepare('SELECT l.*, p.name AS project_name FROM links l LEFT JOIN projects p ON p.id = l.project_id WHERE l.id = ?').get(row.id));
+});
+
+// 资料转待办（保留原资料，便于随时回看链接）
+api.post('/inbox/:id/to-todo', (req, res) => {
+  const l = db.prepare("SELECT * FROM links WHERE id = ? AND kind = 'inbox'").get(req.params.id);
+  if (!l) return res.status(404).json({ error: '资料不存在' });
+  const content = l.url ? `${l.title} ${l.url}` : l.title;
+  const r = db.prepare('INSERT INTO todos (content, project_id) VALUES (?, ?)').run(content, l.project_id || null);
+  res.json(db.prepare('SELECT t.*, p.name AS project_name FROM todos t LEFT JOIN projects p ON p.id = t.project_id WHERE t.id = ?').get(r.lastInsertRowid));
+});
+
+// 资料转便签
+api.post('/inbox/:id/to-note', (req, res) => {
+  const l = db.prepare("SELECT * FROM links WHERE id = ? AND kind = 'inbox'").get(req.params.id);
+  if (!l) return res.status(404).json({ error: '资料不存在' });
+  const content = [l.title, l.summary, l.url].filter(Boolean).join('\n');
+  const r = db.prepare('INSERT INTO notes (content, project_id) VALUES (?, ?)').run(content, l.project_id || null);
+  res.json(db.prepare('SELECT n.*, p.name AS project_name FROM notes n LEFT JOIN projects p ON p.id = n.project_id WHERE n.id = ?').get(r.lastInsertRowid));
 });
 
 // ---------- AI 活动雷达 ----------
@@ -389,10 +675,11 @@ api.get('/todos', (req, res) => {
 });
 
 api.post('/todos', (req, res) => {
-  const { content, project_id = null, due_date = null, priority = 1 } = req.body || {};
+  const { content, project_id = null, due_date = null, priority = 1, tags = '', repeat = '' } = req.body || {};
   if (!content || !String(content).trim()) return res.status(400).json({ error: '待办内容不能为空' });
-  const r = db.prepare('INSERT INTO todos (content, project_id, due_date, priority) VALUES (?, ?, ?, ?)')
-    .run(String(content).trim(), project_id || null, due_date || null, Math.max(0, Math.min(2, Number(priority) ?? 1)));
+  const r = db.prepare('INSERT INTO todos (content, project_id, due_date, priority, tags, repeat) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(String(content).trim(), project_id || null, due_date || null,
+      Math.max(0, Math.min(2, priority === undefined ? 1 : Number(priority) || 0)), cleanTags(tags), cleanRepeat(repeat));
   res.json(db.prepare('SELECT t.*, p.name AS project_name FROM todos t LEFT JOIN projects p ON p.id = t.project_id WHERE t.id = ?').get(r.lastInsertRowid));
 });
 
@@ -401,16 +688,24 @@ api.put('/todos/:id', (req, res) => {
   if (!row) return res.status(404).json({ error: '待办不存在' });
   const b = req.body || {};
   const done = b.done === undefined ? row.done : (b.done ? 1 : 0);
-  db.prepare(`UPDATE todos SET content = ?, project_id = ?, due_date = ?, priority = ?, done = ?,
+  const next = {
+    content: b.content !== undefined ? String(b.content).trim() : row.content,
+    project_id: b.project_id === undefined ? row.project_id : (b.project_id || null),
+    due_date: b.due_date === undefined ? row.due_date : (b.due_date || null),
+    priority: b.priority === undefined ? row.priority : Math.max(0, Math.min(2, Number(b.priority) || 0)),
+    tags: b.tags !== undefined ? cleanTags(b.tags) : (row.tags || ''),
+    repeat: b.repeat !== undefined ? cleanRepeat(b.repeat) : (row.repeat || '')
+  };
+  if (!next.content) return res.status(400).json({ error: '待办内容不能为空' });
+  db.prepare(`UPDATE todos SET content = ?, project_id = ?, due_date = ?, priority = ?, tags = ?, repeat = ?, done = ?,
     done_date = CASE WHEN ? = 1 AND done_date IS NULL THEN date('now','localtime') WHEN ? = 0 THEN NULL ELSE done_date END,
     updated_at = datetime('now','localtime') WHERE id = ?`)
-    .run(
-      b.content ?? row.content,
-      b.project_id === undefined ? row.project_id : (b.project_id || null),
-      b.due_date === undefined ? row.due_date : (b.due_date || null),
-      b.priority === undefined ? row.priority : Math.max(0, Math.min(2, Number(b.priority) || 0)),
-      done, done, done, row.id
-    );
+    .run(next.content, next.project_id, next.due_date, next.priority, next.tags, next.repeat, done, done, done, row.id);
+  // 重复任务：本次完成时自动生成下一次
+  if (done === 1 && !row.done && next.repeat) {
+    db.prepare('INSERT INTO todos (content, project_id, due_date, priority, tags, repeat) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(next.content, next.project_id, nextRepeatDate(next.due_date, next.repeat), next.priority, next.tags, next.repeat);
+  }
   res.json(db.prepare('SELECT t.*, p.name AS project_name FROM todos t LEFT JOIN projects p ON p.id = t.project_id WHERE t.id = ?').get(row.id));
 });
 
@@ -434,6 +729,11 @@ api.get('/briefing', (req, res) => {
   `).all();
   const checkedSet = new Set(db.prepare('SELECT DISTINCT platform FROM ai_checkins WHERE checkin_date = ?').all(today).map(r => r.platform));
   const unchecked = db.prepare('SELECT name FROM ai_platforms ORDER BY sort, id').all().map(p => p.name).filter(n => !checkedSet.has(n));
+  // 本周投入 & 上周周报
+  const weekStartStr = weekStart(today);
+  const weekLogs = db.prepare('SELECT COUNT(*) AS c FROM project_logs WHERE log_date >= ? AND log_date <= ?').get(weekStartStr, today).c;
+  const weekTodosDone = db.prepare('SELECT COUNT(*) AS c FROM todos WHERE done = 1 AND done_date >= ?').get(weekStartStr).c;
+  const lastWeekReport = db.prepare("SELECT id, title, period_key, source_count, generated_at FROM reports WHERE report_type = 'weekly' AND period_key = ?").get(addDays(weekStartStr, -7)) || null;
   res.json({
     date: today,
     yesterdayReport,
@@ -443,7 +743,11 @@ api.get('/briefing', (req, res) => {
     todayTodos,
     dueSoon,
     unchecked,
-    streak: checkinStreak()
+    streak: checkinStreak(),
+    weekStart: weekStartStr,
+    weekLogs,
+    weekTodosDone,
+    lastWeekReport
   });
 });
 
@@ -468,15 +772,17 @@ api.get('/insights', (req, res) => {
 // ---------- 全局搜索 ----------
 api.get('/search', (req, res) => {
   const q = String(req.query.q || '').trim();
-  if (!q) return res.json({ projects: [], todos: [], logs: [], notes: [], reports: [], activities: [] });
+  const empty = { projects: [], todos: [], logs: [], notes: [], reports: [], activities: [], links: [] };
+  if (!q) return res.json(empty);
   const like = `%${q}%`;
   res.json({
     projects: db.prepare('SELECT id, name, description, status FROM projects WHERE name LIKE ? OR description LIKE ? LIMIT 5').all(like, like),
-    todos: db.prepare('SELECT id, content, due_date, priority FROM todos WHERE done = 0 AND content LIKE ? ORDER BY id DESC LIMIT 5').all(like),
+    todos: db.prepare('SELECT id, content, due_date, priority FROM todos WHERE done = 0 AND (content LIKE ? OR tags LIKE ?) ORDER BY id DESC LIMIT 5').all(like, like),
     logs: db.prepare(`SELECT pl.id, pl.log_date, pl.type, pl.title, p.name AS project_name FROM project_logs pl JOIN projects p ON p.id = pl.project_id WHERE pl.title LIKE ? OR pl.content LIKE ? ORDER BY pl.log_date DESC LIMIT 8`).all(like, like),
-    notes: db.prepare('SELECT id, content, updated_at FROM notes WHERE content LIKE ? ORDER BY updated_at DESC LIMIT 5').all(like),
+    notes: db.prepare('SELECT id, content, updated_at FROM notes WHERE deleted_at IS NULL AND (content LIKE ? OR tags LIKE ?) ORDER BY updated_at DESC LIMIT 5').all(like, like),
     reports: db.prepare('SELECT id, report_type, period_key, title FROM reports WHERE title LIKE ? OR content LIKE ? ORDER BY period_key DESC LIMIT 5').all(like, like),
-    activities: db.prepare('SELECT id, platform, title, url FROM ai_activities WHERE title LIKE ? ORDER BY id DESC LIMIT 5').all(like)
+    activities: db.prepare('SELECT id, platform, title, url FROM ai_activities WHERE title LIKE ? ORDER BY id DESC LIMIT 5').all(like),
+    links: db.prepare('SELECT id, title, url, summary FROM links WHERE title LIKE ? OR summary LIKE ? OR url LIKE ? ORDER BY created_at DESC LIMIT 5').all(like, like, like)
   });
 });
 
@@ -592,6 +898,25 @@ app.get(/^\/(?!api\/).*/, (req, res) => {
 });
 
 const PORT = process.env.PORT || 5175;
+
+// 启动补跑：若上周有改动记录且还没有周报，自动生成上周周报
+function ensureLastWeekReport() {
+  try {
+    const lastWeekStart = addDays(weekStart(todayStr()), -7);
+    const lastWeekEnd = addDays(lastWeekStart, 6);
+    const hasLogs = db.prepare('SELECT COUNT(*) AS c FROM project_logs WHERE log_date BETWEEN ? AND ?').get(lastWeekStart, lastWeekEnd).c > 0;
+    if (!hasLogs) return;
+    const exists = db.prepare("SELECT 1 AS x FROM reports WHERE report_type = 'weekly' AND period_key = ?").get(lastWeekStart);
+    if (!exists) {
+      generateReport('weekly', lastWeekStart, 0);
+      console.log(`已自动生成上周周报（${lastWeekStart} ~ ${lastWeekEnd}）`);
+    }
+  } catch (e) {
+    console.error('自动生成上周周报失败:', e.message);
+  }
+}
+
 app.listen(PORT, () => {
   console.log(`个人工作台已启动: http://localhost:${PORT}`);
+  ensureLastWeekReport();
 });

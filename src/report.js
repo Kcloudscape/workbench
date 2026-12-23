@@ -6,12 +6,31 @@ function todayStr(d = new Date()) {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
+function addDays(dateStr, n) {
+  const d = new Date(dateStr + 'T00:00:00');
+  d.setDate(d.getDate() + n);
+  return todayStr(d);
+}
+
+// 返回 dateStr 所在周的周一（周报以周一日期作为 period_key）
+function weekStart(dateStr) {
+  const d = new Date(dateStr + 'T00:00:00');
+  const off = (d.getDay() + 6) % 7;
+  d.setDate(d.getDate() - off);
+  return todayStr(d);
+}
+
 function periodInfo(type, refDate) {
   const d = new Date(refDate + 'T00:00:00');
   const y = d.getFullYear();
   const m = d.getMonth() + 1;
   if (type === 'daily') {
     return { key: refDate, start: refDate, end: refDate, label: refDate, title: `工作日报 · ${refDate}` };
+  }
+  if (type === 'weekly') {
+    const start = weekStart(refDate);
+    const end = addDays(start, 6);
+    return { key: start, start, end, label: `${start} ~ ${end}`, title: `工作周报 · ${start} ~ ${end}` };
   }
   if (type === 'monthly') {
     const key = `${y}-${pad(m)}`;
@@ -122,4 +141,4 @@ function checkinStreak() {
   return streak;
 }
 
-module.exports = { generateReport, periodInfo, todayStr, checkinStreak };
+module.exports = { generateReport, periodInfo, todayStr, addDays, weekStart, checkinStreak };

@@ -1,7 +1,7 @@
 <template>
   <div>
     <h1 class="page-title">报告中心</h1>
-    <p class="page-sub">报告按周期聚合改动记录；也可让 agent 按模板生成后直接提交</p>
+    <p class="page-sub">按日 / 周 / 月 / 季 / 年聚合改动记录；也可让 agent 按模板生成后直接提交</p>
 
     <div class="card">
       <div style="display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap;align-items:center;">
@@ -97,6 +97,7 @@ import DatePicker from '../components/DatePicker.vue';
 
 const typeTabs = [
   { key: 'daily', label: '日报' },
+  { key: 'weekly', label: '周报' },
   { key: 'monthly', label: '月报' },
   { key: 'quarterly', label: '季报' },
   { key: 'yearly', label: '年总' }
@@ -133,6 +134,13 @@ function onDatePick(v) {
 function periodKeyFor(date, type) {
   const [y, m] = date.split('-').map(Number);
   if (type === 'daily') return date;
+  if (type === 'weekly') {
+    const d = new Date(date + 'T00:00:00');
+    const off = (d.getDay() + 6) % 7;
+    d.setDate(d.getDate() - off);
+    const p = n => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+  }
   if (type === 'monthly') return `${y}-${String(m).padStart(2, '0')}`;
   if (type === 'quarterly') return `${y}-Q${Math.floor((m - 1) / 3) + 1}`;
   return `${y}`;
@@ -166,7 +174,7 @@ watch(curType, loadReports);
 watch(filterKey, () => { page.value = 1; });
 
 function typeLabel(t) {
-  return { daily: '日报', monthly: '月报', quarterly: '季报', yearly: '年度' }[t] || t;
+  return { daily: '日报', weekly: '周报', monthly: '月报', quarterly: '季报', yearly: '年度' }[t] || t;
 }
 
 function onTplChange() {
