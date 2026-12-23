@@ -2,8 +2,20 @@ const path = require('path');
 const fs = require('fs');
 const { DatabaseSync } = require('node:sqlite');
 
-const DATA_DIR = path.join(__dirname, 'data');
+// 数据库统一放在项目根目录 data/ 下（复制走就是备份）
+const DATA_DIR = path.join(__dirname, '..', 'data');
 if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+
+// 历史版本曾把库建在 src/data，自动迁移到根目录 data/
+const OLD_DATA_DIR = path.join(__dirname, 'data');
+try {
+  if (fs.existsSync(path.join(OLD_DATA_DIR, 'workbench.db'))) {
+    for (const f of fs.readdirSync(OLD_DATA_DIR)) {
+      fs.renameSync(path.join(OLD_DATA_DIR, f), path.join(DATA_DIR, f));
+    }
+    fs.rmdirSync(OLD_DATA_DIR);
+  }
+} catch { /* 旧库被占用时下次启动再迁 */ }
 
 const db = new DatabaseSync(path.join(DATA_DIR, 'workbench.db'));
 db.exec('PRAGMA journal_mode = WAL;');
@@ -76,6 +88,18 @@ CREATE TABLE IF NOT EXISTS ai_platforms (
   sort INTEGER DEFAULT 0
 );
 
+CREATE TABLE IF NOT EXISTS todos (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  content TEXT NOT NULL,
+  project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL,
+  due_date TEXT,
+  priority INTEGER DEFAULT 1,
+  done INTEGER DEFAULT 0,
+  done_date TEXT,
+  created_at TEXT DEFAULT (datetime('now','localtime')),
+  updated_at TEXT DEFAULT (datetime('now','localtime'))
+);
+
 CREATE TABLE IF NOT EXISTS novels (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   title TEXT NOT NULL,
@@ -130,6 +154,7 @@ CREATE INDEX IF NOT EXISTS idx_logs_date ON project_logs(log_date);
 CREATE INDEX IF NOT EXISTS idx_logs_project ON project_logs(project_id);
 CREATE INDEX IF NOT EXISTS idx_reports_period ON reports(report_type, period_key);
 CREATE INDEX IF NOT EXISTS idx_news_published ON news_items(published_at);
+CREATE INDEX IF NOT EXISTS idx_todos_done ON todos(done, due_date);
 `);
 
 // 旧库迁移：notes 补 color 列；清理已下线的 analyses 表

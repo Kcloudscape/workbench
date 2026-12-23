@@ -22,8 +22,43 @@
       </div>
     </section>
 
+    <!-- 晨间简报 -->
+    <section v-if="hasBrief" class="card brief anim-rise" style="--d:2;" aria-label="今日简报">
+      <div class="brief-head">
+        <span style="font-weight:500;font-size:14px;">今日简报</span>
+        <span class="small muted">{{ briefing.date }} · 连续打卡 {{ briefing.streak }} 天</span>
+      </div>
+      <div class="brief-body">
+        <div v-if="briefing.yesterdayReport" class="brief-item clickable" @click="$router.push('/reports')">
+          <span class="brief-badge">日报</span>
+          <div>
+            <div class="brief-main">{{ briefing.yesterdayReport.title }}</div>
+            <div class="small muted">
+              {{ briefing.yesterdayReport.source_count }} 条改动<template v-if="briefing.yesterdayProjects.length"> · {{ briefing.yesterdayProjects.join(' / ') }}</template>
+            </div>
+          </div>
+        </div>
+        <div class="brief-item clickable" @click="$router.push('/todos')">
+          <span class="brief-badge warn">待办</span>
+          <div>
+            <div class="brief-main">今日到期 / 逾期 {{ briefing.todayTodos }} 项</div>
+            <div v-if="briefing.dueSoon.length" class="small muted">
+              {{ briefing.dueSoon.slice(0, 2).map(d => `${d.content}（${d.due_date}）`).join('；') }}
+            </div>
+          </div>
+        </div>
+        <div v-if="briefing.unchecked.length" class="brief-item clickable" @click="$router.push('/ai-radar')">
+          <span class="brief-badge info">签到</span>
+          <div>
+            <div class="brief-main">{{ briefing.unchecked.join(' / ') }} 今日未签</div>
+            <div class="small muted">去 AI 活动雷达打卡记录</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <!-- 活跃热力图 -->
-    <section class="card heat-card anim-rise" style="--d:2;" aria-label="活跃热力图">
+    <section class="card heat-card anim-rise" style="--d:3;" aria-label="活跃热力图">
       <div class="row-between" style="margin-bottom:12px;">
         <div style="font-weight:500;font-size:14px;">活跃热力 <span class="small muted" style="margin-left:6px;">近一年 {{ heatTotal }} 条改动 · 活跃 {{ heatActiveDays }} 天</span></div>
         <div class="hm-legend small muted">少
@@ -43,7 +78,7 @@
     </section>
 
     <!-- 统计横带 -->
-    <section class="statstrip anim-rise" style="--d:3;" aria-label="数据概览">
+    <section class="statstrip anim-rise" style="--d:4;" aria-label="数据概览">
       <div v-for="s in statItems" :key="s.label" class="stat">
         <div class="stat-num">{{ s.value }}</div>
         <div class="stat-label">{{ s.label }}</div>
@@ -51,7 +86,7 @@
     </section>
 
     <div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(300px,1fr));">
-      <div v-for="(p, i) in projects" :key="p.id" class="card project-card anim-rise" :style="{ '--d': i + 4 }"
+      <div v-for="(p, i) in projects" :key="p.id" class="card project-card anim-rise" :style="{ '--d': i + 5 }"
         style="cursor:pointer;margin-bottom:0;" @click="openDetail(p)">
         <div class="row-between" style="margin-bottom:8px;">
           <div style="font-weight:500;font-size:15px;">{{ p.name }}</div>
@@ -196,6 +231,13 @@ const detailLogs = ref([]);
 const formOpen = ref(false);
 const logForm = reactive({ log_date: todayStr(), type: '功能建设', title: '', content: '' });
 const heatmap = ref([]);
+const briefing = ref(null);
+
+const hasBrief = computed(() => {
+  const b = briefing.value;
+  if (!b) return false;
+  return !!(b.yesterdayReport || b.todayTodos > 0 || b.dueSoon?.length || b.unchecked?.length);
+});
 
 const statItems = computed(() => [
   { label: '所有项目', value: stats.value.projectCount ?? 0 },
@@ -301,6 +343,7 @@ async function loadAll() {
   stats.value = statsRes || {};
   heatmap.value = Array.isArray(heatRes?.days) ? heatRes.days : [];
   Object.assign(checkin, await api.get('/api/checkins'));
+  try { briefing.value = await api.get('/api/briefing'); } catch { /* 简报不可用时隐藏卡片 */ }
 }
 
 function openProjectModal(p = null) {

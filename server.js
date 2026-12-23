@@ -379,6 +379,127 @@ api.delete('/ai/activities/:id', (req, res) => {
   res.json({ ok: true });
 });
 
+// ---------- 待办任务 ----------
+api.get('/todos', (req, res) => {
+  let sql = `SELECT t.*, p.name AS project_name FROM todos t LEFT JOIN projects p ON p.id = t.project_id`;
+  const args = [];
+  if (req.query.done !== undefined) { sql += ' WHERE t.done = ?'; args.push(Number(req.query.done) ? 1 : 0); }
+  sql += " ORDER BY t.done, t.due_date IS NULL, t.due_date, t.priority DESC, t.id DESC";
+  res.json(db.prepare(sql).all(...args));
+});
+
+api.post('/todos', (req, res) => {
+  const { content, project_id = null, due_date = null, priority = 1 } = req.body || {};
+  if (!content || !String(content).trim()) return res.status(400).json({ error: '待办内容不能为空' });
+  const r = db.prepare('INSERT INTO todos (content, project_id, due_date, priority) VALUES (?, ?, ?, ?)')
+    .run(String(content).trim(), project_id || null, due_date || null, Math.max(0, Math.min(2, Number(priority) ?? 1)));
+  res.json(db.prepare('SELECT t.*, p.name AS project_name FROM todos t LEFT JOIN projects p ON p.id = t.project_id WHERE t.id = ?').get(r.lastInsertRowid));
+});
+
+api.put('/todos/:id', (req, res) => {
+  const row = db.prepare('SELECT * FROM todos WHERE id = ?').get(req.params.id);
+  if (!row) return res.status(404).json({ error: '待办不存在' });
+  const b = req.body || {};
+  const done = b.done === undefined ? row.done : (b.done ? 1 : 0);
+  db.prepare(`UPDATE todos SET content = ?, project_id = ?, due_date = ?, priority = ?, done = ?,
+    done_date = CASE WHEN ? = 1 AND done_date IS NULL THEN date('now','localtime') WHEN ? = 0 THEN NULL ELSE done_date END,
+    updated_at = datetime('now','localtime') WHERE id = ?`)
+    .run(
+      b.content ?? row.content,
+      b.project_id === undefined ? row.project_id : (b.project_id || null),
+      b.due_date === undefined ? row.due_date : (b.due_date || null),
+      b.priority === undefined ? row.priority : Math.max(0, Math.min(2, Number(b.priority) || 0)),
+      done, done, done, row.id
+    );
+  res.json(db.prepare('SELECT t.*, p.name AS project_name FROM todos t LEFT JOIN projects p ON p.id = t.project_id WHERE t.id = ?').get(row.id));
+});
+
+api.delete('/todos/:id', (req, res) => {
+  db.prepare('DELETE FROM todos WHERE id = ?').run(req.params.id);
+  res.json({ ok: true });
+});
+
+// ---------- 晨间简报 ----------
+api.get('/briefing', (req, res) => {
+  const today = todayStr();
+  const yesterday = new Date(); yesterday.setDate(yesterday.getDate() - 1);
+  const yester = todayStr(yesterday);
+  const yesterdayReport = db.prepare("SELECT id, title, period_key, source_count FROM reports WHERE report_type = 'daily' AND period_key = ?").get(yester) || null;
+  const todayTodos = db.prepare("SELECT COUNT(*) AS c FROM todos WHERE done = 0 AND due_date IS NOT NULL AND due_date <= ?").get(today).c;
+  const dueSoon = db.prepare(`
+    SELECT t.id, t.content, t.due_date, p.name AS project_name FROM todos t
+    LEFT JOIN projects p ON p.id = t.project_id
+    WHERE t.done = 0 AND t.due_date IS NOT NULL AND t.due_date <= date('now','localtime','+7 days')
+    ORDER BY t.due_date LIMIT 5
+  `).all();
+  const checkedSet = new Set(db.prepare('SELECT DISTINCT platform FROM ai_checkins WHERE checkin_date = ?').all(today).map(r => r.platform));
+  const unchecked = db.prepare('SELECT name FROM ai_platforms ORDER BY sort, id').all().map(p => p.name).filter(n => !checkedSet.has(n));
+  res.json({
+    date: today,
+    yesterdayReport,
+    yesterdayProjects: yesterdayReport
+      ? db.prepare(`SELECT DISTINCT p.name FROM project_logs pl JOIN projects p ON p.id = pl.project_id WHERE pl.log_date = ?`).all(yester).map(x => x.name)
+      : [],
+    todayTodos,
+    dueSoon,
+    unchecked,
+    streak: checkinStreak()
+  });
+});
+
+// ---------- 数据洞察 ----------
+api.get('/insights', (req, res) => {
+  const days = Math.min(90, Math.max(7, Number(req.query.days) || 30));
+  const cond = `log_date >= date('now','localtime', '-${days - 1} days')`;
+  const daily = db.prepare(`SELECT log_date AS date, COUNT(*) AS count FROM project_logs WHERE ${cond} GROUP BY log_date ORDER BY log_date`).all();
+  const byProject = db.prepare(`SELECT p.name, COUNT(*) AS count FROM project_logs pl JOIN projects p ON p.id = pl.project_id WHERE ${cond} GROUP BY p.id ORDER BY count DESC`).all();
+  const byType = db.prepare(`SELECT type, COUNT(*) AS count FROM project_logs WHERE ${cond} GROUP BY type ORDER BY count DESC`).all();
+  const todosDone = db.prepare(`SELECT COUNT(*) AS c FROM todos WHERE done = 1 AND done_date >= date('now','localtime', '-${days - 1} days')`).get().c;
+  res.json({
+    days,
+    daily,
+    byProject,
+    byType,
+    todosDone,
+    checkin: { streak: checkinStreak(), total: db.prepare('SELECT COUNT(*) AS c FROM checkins').get().c }
+  });
+});
+
+// ---------- 全局搜索 ----------
+api.get('/search', (req, res) => {
+  const q = String(req.query.q || '').trim();
+  if (!q) return res.json({ projects: [], todos: [], logs: [], notes: [], reports: [], activities: [] });
+  const like = `%${q}%`;
+  res.json({
+    projects: db.prepare('SELECT id, name, description, status FROM projects WHERE name LIKE ? OR description LIKE ? LIMIT 5').all(like, like),
+    todos: db.prepare('SELECT id, content, due_date, priority FROM todos WHERE done = 0 AND content LIKE ? ORDER BY id DESC LIMIT 5').all(like),
+    logs: db.prepare(`SELECT pl.id, pl.log_date, pl.type, pl.title, p.name AS project_name FROM project_logs pl JOIN projects p ON p.id = pl.project_id WHERE pl.title LIKE ? OR pl.content LIKE ? ORDER BY pl.log_date DESC LIMIT 8`).all(like, like),
+    notes: db.prepare('SELECT id, content, updated_at FROM notes WHERE content LIKE ? ORDER BY updated_at DESC LIMIT 5').all(like),
+    reports: db.prepare('SELECT id, report_type, period_key, title FROM reports WHERE title LIKE ? OR content LIKE ? ORDER BY period_key DESC LIMIT 5').all(like, like),
+    activities: db.prepare('SELECT id, platform, title, url FROM ai_activities WHERE title LIKE ? ORDER BY id DESC LIMIT 5').all(like)
+  });
+});
+
+// ---------- 备份与导出 ----------
+api.get('/backup', (req, res) => {
+  const snapshot = path.join(__dirname, 'data', `backup-${Date.now()}.db`);
+  try {
+    db.exec(`VACUUM INTO '${snapshot.replace(/\\/g, '/')}'`);
+    res.download(snapshot, 'workbench-backup.db', () => { try { fs.unlinkSync(snapshot); } catch { /* 已清理 */ } });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+api.get('/export/logs.csv', (req, res) => {
+  const rows = db.prepare(`SELECT pl.log_date, p.name, pl.type, pl.title, pl.content FROM project_logs pl JOIN projects p ON p.id = pl.project_id ORDER BY pl.log_date, pl.id`).all();
+  const esc = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const csv = '\ufeff日期,项目,类型,标题,内容\n' + rows.map(r => [r.log_date, r.name, r.type, r.title, r.content].map(esc).join(',')).join('\n');
+  res.set('Content-Type', 'text/csv; charset=utf-8');
+  res.set('Content-Disposition', 'attachment; filename="project-logs.csv"');
+  res.send(csv);
+});
+
 // ---------- 热力图（每天改动记录数，默认近一年） ----------
 api.get('/heatmap', (req, res) => {
   const days = Math.min(366, Math.max(30, Number(req.query.days) || 365));

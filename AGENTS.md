@@ -45,6 +45,16 @@
 | GET | `/reports?type=daily` | 报告列表 |
 | POST | `/reports/generate` | 让工作台服务端按模板自动聚合生成（不想自己组装时用）。body: `{ "type": "daily", "date": "2026-12-16" }` |
 
+### 待办任务
+
+用户让你安排事项、记录 TODO 时，写入工作台的待办模块：
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| POST | `/todos` | 新增待办。body: `{ "content": "修复登录超时", "due_date": "2026-12-25", "project_id": 1, "priority": 2 }`，`priority`: 0 低 / 1 中 / 2 高，`due_date` 可选 |
+| GET | `/todos` | 待办列表（含关联项目名） |
+| PUT | `/todos/:id` | 更新（可改内容/日期/优先级，`done: true` 标记完成） |
+
 ### AI 活动雷达（活动聚合）
 
 当用户让你关注/整理 AI 平台活动（免费积分、token 额度、限时活动等）时，提交到工作台的 AI 活动雷达页：

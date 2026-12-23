@@ -24,6 +24,9 @@
     </main>
   </div>
 
+  <!-- 全局命令面板 Ctrl+K -->
+  <CommandPalette v-model:open="paletteOpen" />
+
   <!-- 壁纸与外观 -->
   <div v-if="pickerOpen" class="modal-mask" @click.self="pickerOpen = false">
     <div class="modal" style="width:560px;">
@@ -71,14 +74,26 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, watch, onMounted } from 'vue';
+import { ref, reactive, computed, watch, onMounted, onBeforeUnmount } from 'vue';
+import CommandPalette from './components/CommandPalette.vue';
 
 const modules = [
   { path: '/', title: '项目空间', label: '项目', icon: '项' },
+  { path: '/todos', title: '待办任务', label: '待办', icon: '办' },
   { path: '/reports', title: '报告中心', label: '报告', icon: '报' },
+  { path: '/insights', title: '数据洞察', label: '洞察', icon: '析' },
   { path: '/notes', title: '备忘便签', label: '备忘', icon: '备' },
   { path: '/ai-radar', title: 'AI 活动雷达', label: '雷达', icon: 'AI' }
 ];
+
+const paletteOpen = ref(false);
+
+function onGlobalKey(e) {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+    e.preventDefault();
+    paletteOpen.value = true;
+  }
+}
 
 const STORE_KEY = 'wb-ui-settings';
 const settings = reactive({ source: 'default', value: '', blur: 0, dim: 0.5 });
@@ -135,5 +150,10 @@ async function openPicker() {
 
 watch(() => ({ blur: settings.blur, dim: settings.dim }), persist, { deep: true });
 
-onMounted(restore);
+onMounted(() => {
+  restore();
+  window.addEventListener('keydown', onGlobalKey);
+});
+
+onBeforeUnmount(() => window.removeEventListener('keydown', onGlobalKey));
 </script>
