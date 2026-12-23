@@ -18,16 +18,16 @@
       <div class="inbox-cap-row">
         <SelectMenu v-model="captureProject" :options="projectOptions" placeholder="归属项目（可选）" style="width:180px;" />
         <span class="small muted">{{ isUrl ? '将按链接抓取页面标题和摘要' : '纯文字将作为资料片段保存' }}</span>
-        <div style="flex:1;"></div>
-        <button class="btn primary small" :disabled="capturing" @click="capture">{{ capturing ? '抓取中…' : '收录' }}</button>
+        <div class="spacer"></div>
+        <button class="btn primary" :disabled="capturing" @click="capture">{{ capturing ? '抓取中…' : '收录' }}</button>
       </div>
     </section>
 
     <!-- 资料列表 -->
     <section class="card anim-rise" style="--d:1;">
-      <div class="row-between" style="margin-bottom:12px;">
-        <div style="font-weight:500;font-size:14px;">已收集 <span class="small muted">{{ filtered.length }} / {{ items.length }}</span></div>
-        <input v-model="search" placeholder="搜索标题 / 摘要 / 链接…" style="width:210px;" />
+      <div class="row-between" style="margin-bottom:12px;flex-wrap:wrap;">
+        <div class="sec-head">已收集 <span class="small muted">{{ filtered.length }} / {{ items.length }}</span></div>
+        <input v-model="search" class="inbox-tool-search" placeholder="搜索标题 / 摘要 / 链接…" />
       </div>
       <div v-if="filtered.length" class="res-list">
         <div v-for="it in filtered" :key="it.id" class="res-item">

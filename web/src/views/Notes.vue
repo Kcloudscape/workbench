@@ -16,7 +16,7 @@
             {{ v.label }} <span class="seg-count">{{ counts[v.key] }}</span>
           </button>
         </div>
-        <input v-model="search" placeholder="搜索便签内容 / 标签 / 项目…" style="width:220px;" />
+        <input v-model="search" placeholder="搜索便签内容 / 标签 / 项目…" />
       </div>
 
       <div v-if="allTags.length && view !== 'trash'" class="tagbar" style="margin-bottom:12px;">

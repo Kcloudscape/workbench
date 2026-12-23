@@ -3,6 +3,7 @@
     <div class="row-between page-head anim-rise">
       <div>
         <h1 class="page-title">项目空间</h1>
+        <p class="page-sub">项目状态、今日简报与跨项目动态，一屏掌握</p>
       </div>
       <button class="btn primary" @click="openProjectModal()">+ 新建项目</button>
     </div>
@@ -22,6 +23,7 @@
       </div>
     </section>
 
+    <div class="dash-mid" :class="{ single: !hasBrief }">
     <!-- 晨间简报 -->
     <section v-if="hasBrief" class="card brief anim-rise" style="--d:2;" aria-label="今日简报">
       <div class="brief-head">
@@ -84,6 +86,7 @@
         </div>
       </div>
     </section>
+    </div>
 
     <!-- 统计横带 -->
     <section class="statstrip anim-rise" style="--d:4;" aria-label="数据概览">
@@ -93,7 +96,7 @@
       </div>
     </section>
 
-    <div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(300px,1fr));">
+    <div class="proj-grid">
       <div v-for="(p, i) in projects" :key="p.id" class="card project-card anim-rise" :style="{ '--d': i + 5 }"
         style="cursor:pointer;margin-bottom:0;" @click="openDetail(p)">
         <div class="row-between" style="margin-bottom:8px;">
@@ -190,11 +193,11 @@
         <div class="modal pop">
           <h3>{{ editingProject ? '编辑项目' : '新建项目' }}</h3>
           <div class="field"><label>项目名称</label><input v-model="projectForm.name" placeholder="如：xx1项目" /></div>
-          <div class="field" style="display:flex;gap:12px;">
-            <div style="flex:1;"><label>状态</label>
+          <div class="form-row" style="margin-bottom:12px;">
+            <div class="field" style="flex:1 1 200px;margin-bottom:0;"><label>状态</label>
               <SelectMenu v-model="projectForm.status" :options="statusOptions" style="width:100%;" />
             </div>
-            <div style="width:120px;"><label>进度 %</label><input type="number" min="0" max="100" v-model.number="projectForm.progress" /></div>
+            <div class="field" style="flex:0 0 120px;margin-bottom:0;"><label>进度 %</label><input type="number" min="0" max="100" v-model.number="projectForm.progress" /></div>
           </div>
           <div class="small muted" style="margin:-4px 0 12px;">在项目里添加里程碑后，进度会按里程碑完成比例自动计算</div>
           <div class="field"><label>描述</label><textarea v-model="projectForm.description" rows="2" placeholder="一句话说明项目定位"></textarea></div>
@@ -262,9 +265,9 @@
                 <span class="dw-toggle-arrow" :class="{ open: formOpen }">▾</span>
               </button>
               <div v-show="formOpen" class="dw-form-body">
-                <div style="display:flex;gap:10px;margin-bottom:10px;">
-                  <input type="date" v-model="logForm.log_date" style="width:150px;" />
-                  <div class="seg" style="flex:1;margin-bottom:0;">
+                <div class="form-row" style="margin-bottom:10px;align-items:center;">
+                  <DatePicker v-model="logForm.log_date" noMax style="flex:0 0 150px;" />
+                  <div class="seg" style="flex:1 1 240px;margin-bottom:0;">
                     <button v-for="t in LOG_TYPES" :key="t" class="seg-btn" :class="{ on: logForm.type === t }"
                       style="font-size:12px;padding:5px 0;" @click="logForm.type = t">{{ t }}</button>
                   </div>
@@ -415,6 +418,7 @@ import { ref, reactive, computed, onMounted } from 'vue';
 import { useRouter } from 'vue-router';
 import { api, STATUSES, LOG_TYPES, todayStr } from '../api';
 import SelectMenu from '../components/SelectMenu.vue';
+import DatePicker from '../components/DatePicker.vue';
 
 const router = useRouter();
 const today = todayStr();

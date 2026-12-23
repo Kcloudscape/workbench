@@ -97,15 +97,15 @@
       <div v-if="showActivityModal" class="modal-mask" @click.self="showActivityModal = false">
         <div class="modal pop">
           <h3>{{ editingActivity ? '编辑活动' : '添加活动' }}</h3>
-          <div style="display:flex;gap:10px;">
-            <div class="field" style="width:150px;"><label>平台</label><input v-model="activityForm.platform" placeholder="如：豆包" /></div>
-            <div class="field" style="flex:1;"><label>活动标题</label><input v-model="activityForm.title" placeholder="如：签到领积分" /></div>
+          <div class="form-row">
+            <div class="field" style="flex:0 1 150px;margin-bottom:12px;"><label>平台</label><input v-model="activityForm.platform" placeholder="如：豆包" /></div>
+            <div class="field" style="flex:1 1 220px;margin-bottom:12px;"><label>活动标题</label><input v-model="activityForm.title" placeholder="如：签到领积分" /></div>
           </div>
           <div class="field"><label>活动链接（可选）</label><input v-model="activityForm.url" placeholder="https://..." /></div>
           <div class="field"><label>奖励说明（可选）</label><input v-model="activityForm.reward" placeholder="如：每日 10 万 token" /></div>
-          <div style="display:flex;gap:10px;margin-bottom:14px;">
-            <div class="field" style="flex:1;margin-bottom:0;"><label>开始日期</label><input type="date" v-model="activityForm.start_date" /></div>
-            <div class="field" style="flex:1;margin-bottom:0;"><label>截止日期</label><input type="date" v-model="activityForm.end_date" /></div>
+          <div class="form-row" style="margin-bottom:14px;">
+            <div class="field" style="flex:1 1 160px;margin-bottom:0;"><label>开始日期</label><DatePicker v-model="activityForm.start_date" noMax placeholder="开始日期（可选）" style="width:100%;" /></div>
+            <div class="field" style="flex:1 1 160px;margin-bottom:0;"><label>截止日期</label><DatePicker v-model="activityForm.end_date" noMax placeholder="截止日期（可选）" style="width:100%;" /></div>
           </div>
           <div style="display:flex;justify-content:flex-end;gap:10px;">
             <button class="btn" @click="showActivityModal = false">取消</button>
@@ -120,6 +120,7 @@
 <script setup>
 import { ref, reactive, computed, onMounted } from 'vue';
 import { api, todayStr } from '../api';
+import DatePicker from '../components/DatePicker.vue';
 
 const COLORS = ['blue', 'green', 'amber', 'rose', 'slate'];
 

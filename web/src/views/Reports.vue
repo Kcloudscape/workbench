@@ -1,51 +1,57 @@
 <template>
   <div>
-    <h1 class="page-title">报告中心</h1>
-    <p class="page-sub">按日 / 周 / 月 / 季 / 年聚合改动记录；也可让 agent 按模板生成后直接提交</p>
+    <div class="row-between page-head">
+      <div>
+        <h1 class="page-title">报告中心</h1>
+        <p class="page-sub">按日 / 周 / 月 / 季 / 年聚合改动记录；也可让 agent 按模板生成后直接提交</p>
+      </div>
+    </div>
 
     <div class="card">
-      <div style="display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap;align-items:center;">
+      <div class="rpt-bar">
         <div class="seg" style="margin-bottom:0;flex:0 0 auto;">
           <button v-for="t in typeTabs" :key="t.key" class="seg-btn" :class="{ on: curType === t.key }"
             style="padding:6px 16px;" @click="curType = t.key">{{ t.label }}</button>
         </div>
-        <DatePicker v-model="genDate" :marked="markedDates" :max="todayStr()" style="width:170px;" @change="onDatePick" />
+        <DatePicker v-model="genDate" :marked="markedDates" :max="todayStr()" style="width:176px;" @change="onDatePick" />
         <button v-if="filterKey" class="chip-clear" @click="filterKey = null">已筛选 {{ filterKey }} ✕</button>
-        <div style="flex:1;"></div>
-        <button class="btn small primary" @click="generate">生成该日期所在{{ curLabel }}</button>
+        <div class="spacer"></div>
+        <button class="btn primary" @click="generate">生成该日期所在{{ curLabel }}</button>
       </div>
 
-      <table v-if="filteredReports.length" class="rpt-table">
-        <thead>
-          <tr>
-            <th>报告</th>
-            <th style="width:20%;">涉及项目</th>
-            <th style="width:120px;">记录数</th>
-            <th style="width:210px;">生成时间</th>
-            <th style="width:200px;">操作</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="r in pagedReports" :key="r.id" @click="viewReport(r.id)">
-            <td>
-              <span class="rpt-title">{{ r.title }}</span>
-              <span v-if="r.manual" class="small muted" style="margin-left:6px;">已编辑</span>
-            </td>
-            <td>
-              <div class="rpt-tags">
-                <span v-for="p in r.projects" :key="p" class="mini-tag">{{ p }}</span>
-                <span v-if="!r.projects.length" class="small muted">—</span>
-              </div>
-            </td>
-            <td class="small muted">{{ r.source_count }}</td>
-            <td class="small muted">{{ r.generated_at }}</td>
-            <td>
-              <button class="btn tiny" @click.stop="regenerate(r)">重新生成</button>
-              <button class="btn tiny danger" style="margin-left:6px;" @click.stop="removeReport(r)">删除</button>
-            </td>
-          </tr>
-        </tbody>
-      </table>
+      <div v-if="filteredReports.length" class="table-wrap">
+        <table class="rpt-table">
+          <thead>
+            <tr>
+              <th>报告</th>
+              <th style="width:18%;">涉及项目</th>
+              <th style="width:76px;">记录数</th>
+              <th style="width:156px;">生成时间</th>
+              <th style="width:156px;">操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="r in pagedReports" :key="r.id" @click="viewReport(r.id)">
+              <td>
+                <span class="rpt-title">{{ r.title }}</span>
+                <span v-if="r.manual" class="small muted" style="margin-left:6px;">已编辑</span>
+              </td>
+              <td>
+                <div class="rpt-tags">
+                  <span v-for="p in r.projects" :key="p" class="mini-tag">{{ p }}</span>
+                  <span v-if="!r.projects.length" class="small muted">—</span>
+                </div>
+              </td>
+              <td class="small muted">{{ r.source_count }}</td>
+              <td class="small muted">{{ r.generated_at }}</td>
+              <td>
+                <button class="btn tiny" @click.stop="regenerate(r)">重新生成</button>
+                <button class="btn tiny danger" style="margin-left:6px;" @click.stop="removeReport(r)">删除</button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
       <div v-else class="empty">{{ filterKey ? '所选周期还没有报告，点右侧"生成"创建' : '该类型还没有报告，选择日期后点"生成"' }}</div>
 
       <div v-if="pageCount > 1" class="pager">
@@ -77,11 +83,14 @@
 
     <!-- 模板 -->
     <div class="card">
-      <div class="row-between" style="margin-bottom:10px;">
-        <div style="font-weight:500;">报告模板（占位符：&#123;&#123;date&#125;&#125; &#123;&#123;period&#125;&#125; &#123;&#123;count&#125;&#125; &#123;&#123;projectCount&#125;&#125; &#123;&#123;sections&#125;&#125; &#123;&#123;projectsOverview&#125;&#125;）</div>
+      <div class="row-between tpl-head" style="margin-bottom:10px;">
+        <div style="font-weight:500;min-width:0;">
+          报告模板
+          <span class="small muted" style="font-weight:400;">占位符：&#123;&#123;date&#125;&#125; &#123;&#123;period&#125;&#125; &#123;&#123;count&#125;&#125; &#123;&#123;projectCount&#125;&#125; &#123;&#123;sections&#125;&#125; &#123;&#123;projectsOverview&#125;&#125;</span>
+        </div>
         <button v-if="tplChanged" class="btn small primary" @click="saveTpl">保存模板</button>
       </div>
-      <SelectMenu v-model="tplId" :options="tplOptions" @change="onTplChange" style="margin-bottom:10px;" />
+      <SelectMenu v-model="tplId" :options="tplOptions" @change="onTplChange" style="width:100%;margin-bottom:10px;" />
       <textarea v-model="tplContent" rows="10" class="hide-sb" style="font-family:Consolas,monospace;font-size:13px;"></textarea>
     </div>
   </div>

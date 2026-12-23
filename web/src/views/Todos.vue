@@ -18,14 +18,14 @@
           @keyup.enter="addTodo" />
       </div>
       <div class="todo-add-row">
-        <input type="date" v-model="addForm.due_date" style="width:150px;" />
-        <SelectMenu v-model="addForm.project_id" :options="projectOptions" placeholder="关联项目（可选）" style="width:160px;" />
-        <SelectMenu v-model="addForm.repeat" :options="repeatOptions" style="width:116px;" />
+        <DatePicker v-model="addForm.due_date" noMax placeholder="截止日期（可选）" style="width:176px;" />
+        <SelectMenu v-model="addForm.project_id" :options="projectOptions" placeholder="关联项目（可选）" style="width:164px;" />
+        <SelectMenu v-model="addForm.repeat" :options="repeatOptions" style="width:112px;" />
         <div class="seg" style="margin-bottom:0;">
           <button v-for="p in PRIORITIES" :key="p.v" class="seg-btn" :class="{ on: addForm.priority === p.v }"
-            style="padding:5px 14px;" @click="addForm.priority = p.v">{{ p.label }}</button>
+            @click="addForm.priority = p.v">{{ p.label }}</button>
         </div>
-        <input v-model="addForm.tags" placeholder="标签，逗号分隔" style="flex:1;min-width:120px;" @keyup.enter="addTodo" />
+        <input v-model="addForm.tags" placeholder="标签，逗号分隔" style="flex:1 1 140px;min-width:110px;" @keyup.enter="addTodo" />
         <button class="btn primary small" @click="addTodo">添加待办</button>
       </div>
     </section>
@@ -38,7 +38,7 @@
         </button>
       </div>
       <div class="todo-tools">
-        <input v-model="search" placeholder="搜索内容 / 标签 / 项目…" style="width:190px;" />
+        <input v-model="search" placeholder="搜索内容 / 标签 / 项目…" style="width:200px;" />
         <button class="btn small" :class="{ primary: batchMode }" @click="toggleBatch">{{ batchMode ? '退出批量' : '批量' }}</button>
       </div>
     </div>
@@ -91,12 +91,12 @@
             <div style="flex:1;">
               <input v-model="editForm.content" style="margin-bottom:8px;" @keyup.enter="saveEdit" />
               <div class="todo-edit-row">
-                <input type="date" v-model="editForm.due_date" style="width:150px;" />
+                <DatePicker v-model="editForm.due_date" noMax placeholder="截止日期（可选）" style="width:176px;" />
                 <SelectMenu v-model="editForm.project_id" :options="projectOptions" placeholder="关联项目" style="width:150px;" />
-                <SelectMenu v-model="editForm.repeat" :options="repeatOptions" style="width:110px;" />
+                <SelectMenu v-model="editForm.repeat" :options="repeatOptions" style="width:112px;" />
                 <div class="seg" style="margin-bottom:0;">
                   <button v-for="p in PRIORITIES" :key="p.v" class="seg-btn" :class="{ on: editForm.priority === p.v }"
-                    style="padding:5px 12px;font-size:12px;" @click="editForm.priority = p.v">{{ p.label }}</button>
+                    @click="editForm.priority = p.v">{{ p.label }}</button>
                 </div>
                 <input v-model="editForm.tags" placeholder="标签，逗号分隔" style="flex:1;min-width:110px;" @keyup.enter="saveEdit" />
               </div>
@@ -117,6 +117,7 @@
 import { ref, reactive, computed, onMounted } from 'vue';
 import { api, todayStr } from '../api';
 import SelectMenu from '../components/SelectMenu.vue';
+import DatePicker from '../components/DatePicker.vue';
 
 const PRIORITIES = [{ v: 2, label: '高' }, { v: 1, label: '中' }, { v: 0, label: '低' }];
 const repeatOptions = [

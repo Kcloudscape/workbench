@@ -2,7 +2,7 @@
   <div ref="root" class="dp-wrap">
     <button type="button" class="dp-trigger" :class="{ open }" @click="toggle">
       <span class="dp-ico">▦</span>
-      <span class="dp-label">{{ modelValue || '选择日期' }}</span>
+      <span class="dp-label" :class="{ ph: !modelValue }">{{ modelValue || placeholder }}</span>
       <span class="sm-arrow" :class="{ open }">▾</span>
     </button>
     <Teleport to="body">
@@ -42,7 +42,9 @@ import { ref, reactive, computed, nextTick, onMounted, onBeforeUnmount } from 'v
 const props = defineProps({
   modelValue: { type: String, default: '' },
   marked: { type: Array, default: () => [] },   // 需要打点的日期 YYYY-MM-DD
-  max: { type: String, default: '' }            // 该日期之后禁用（默认今天）
+  max: { type: String, default: '' },           // 该日期之后禁用（默认今天）
+  noMax: { type: Boolean, default: false },     // 允许选择任意未来日期
+  placeholder: { type: String, default: '选择日期' }
 });
 const emit = defineEmits(['update:modelValue', 'change']);
 
@@ -61,7 +63,7 @@ function fmt(d) {
 }
 
 const markedSet = computed(() => new Set(props.marked));
-const maxStr = computed(() => props.max || fmt(new Date()));
+const maxStr = computed(() => props.noMax ? '9999-12-31' : (props.max || fmt(new Date())));
 const todayStr = fmt(new Date());
 
 const cells = computed(() => {
