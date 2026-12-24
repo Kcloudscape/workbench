@@ -83,15 +83,6 @@ CREATE TABLE IF NOT EXISTS notes (
   updated_at TEXT DEFAULT (datetime('now','localtime'))
 );
 
-CREATE TABLE IF NOT EXISTS ai_platforms (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  name TEXT NOT NULL UNIQUE,
-  url TEXT DEFAULT '',
-  checkin_url TEXT DEFAULT '',
-  color TEXT DEFAULT 'blue',
-  sort INTEGER DEFAULT 0
-);
-
 CREATE TABLE IF NOT EXISTS todos (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   content TEXT NOT NULL,
@@ -146,13 +137,31 @@ CREATE TABLE IF NOT EXISTS music_tracks (
   created_at TEXT DEFAULT (datetime('now','localtime'))
 );
 
+-- 资讯快报：订阅源（RSS/Atom）与抓取到的条目
+CREATE TABLE IF NOT EXISTS news_sources (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  url TEXT NOT NULL UNIQUE,
+  category TEXT DEFAULT 'news',
+  enabled INTEGER DEFAULT 1,
+  sort INTEGER DEFAULT 0,
+  last_fetch_at TEXT,
+  last_status TEXT DEFAULT '',
+  last_error TEXT DEFAULT '',
+  last_count INTEGER DEFAULT 0,
+  created_at TEXT DEFAULT (datetime('now','localtime'))
+);
+
 CREATE TABLE IF NOT EXISTS news_items (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
+  source_id INTEGER REFERENCES news_sources(id) ON DELETE SET NULL,
   source TEXT DEFAULT '',
-  category TEXT DEFAULT '综合',
+  category TEXT DEFAULT 'news',
   title TEXT NOT NULL,
   url TEXT NOT NULL,
   summary TEXT DEFAULT '',
+  tags TEXT DEFAULT '',
+  starred INTEGER DEFAULT 0,
   published_at TEXT,
   fetched_at TEXT DEFAULT (datetime('now','localtime'))
 );
@@ -167,35 +176,17 @@ CREATE TABLE IF NOT EXISTS libraries (
   created_at TEXT DEFAULT (datetime('now','localtime'))
 );
 
-CREATE TABLE IF NOT EXISTS ai_activities (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  platform TEXT NOT NULL,
-  title TEXT NOT NULL,
-  url TEXT DEFAULT '',
-  reward TEXT DEFAULT '',
-  start_date TEXT,
-  end_date TEXT,
-  fetched_at TEXT DEFAULT (datetime('now','localtime'))
-);
-
-CREATE TABLE IF NOT EXISTS ai_checkins (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  platform TEXT NOT NULL,
-  checkin_date TEXT NOT NULL,
-  note TEXT DEFAULT '',
-  UNIQUE(platform, checkin_date)
-);
-
 CREATE INDEX IF NOT EXISTS idx_logs_date ON project_logs(log_date);
 CREATE INDEX IF NOT EXISTS idx_logs_project ON project_logs(project_id);
 CREATE INDEX IF NOT EXISTS idx_reports_period ON reports(report_type, period_key);
 CREATE INDEX IF NOT EXISTS idx_news_published ON news_items(published_at);
+CREATE INDEX IF NOT EXISTS idx_news_category ON news_items(category);
 CREATE INDEX IF NOT EXISTS idx_todos_done ON todos(done, due_date);
 CREATE INDEX IF NOT EXISTS idx_links_kind ON links(kind, project_id);
 CREATE INDEX IF NOT EXISTS idx_milestones_project ON milestones(project_id);
 `);
 
-// 旧库迁移：notes 补列；todos 补列；清理已下线的 analyses 表
+// 旧库迁移：notes 补列；todos 补列；资讯补列；清理已下线模块的表
 for (const sql of [
   "ALTER TABLE notes ADD COLUMN color TEXT DEFAULT ''",
   "ALTER TABLE notes ADD COLUMN tags TEXT DEFAULT ''",
@@ -203,19 +194,18 @@ for (const sql of [
   "ALTER TABLE notes ADD COLUMN archived INTEGER DEFAULT 0",
   "ALTER TABLE notes ADD COLUMN deleted_at TEXT",
   "ALTER TABLE todos ADD COLUMN tags TEXT DEFAULT ''",
-  "ALTER TABLE todos ADD COLUMN repeat TEXT DEFAULT ''"
+  "ALTER TABLE todos ADD COLUMN repeat TEXT DEFAULT ''",
+  "ALTER TABLE news_items ADD COLUMN source_id INTEGER",
+  "ALTER TABLE news_items ADD COLUMN tags TEXT DEFAULT ''",
+  "ALTER TABLE news_items ADD COLUMN starred INTEGER DEFAULT 0"
 ]) {
   try { db.exec(sql); } catch (e) { /* 列已存在 */ }
 }
-try { db.exec('DROP TABLE IF EXISTS analyses'); } catch (e) { /* 忽略 */ }
-
-// 预置 AI 平台
-const platCount = db.prepare('SELECT COUNT(*) AS c FROM ai_platforms').get();
-if (platCount.c === 0) {
-  const ins = db.prepare('INSERT INTO ai_platforms (name, url, checkin_url, color, sort) VALUES (?, ?, ?, ?, ?)');
-  ins.run('豆包', 'https://www.doubao.com', 'https://www.doubao.com/chat/', 'blue', 0);
-  ins.run('Trae', 'https://www.trae.com.cn', 'https://www.trae.com.cn/', 'green', 1);
-  ins.run('WorkBuddy', 'https://www.workbuddy.cn', 'https://www.workbuddy.cn/', 'amber', 2);
+try { db.exec("UPDATE news_items SET category = 'news' WHERE category IS NULL OR category NOT IN ('news','industry','event')"); } catch (e) { /* 忽略 */ }
+try { db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_news_url ON news_items(url)'); } catch (e) { /* 旧数据有重复链接时跳过 */ }
+try { db.exec('CREATE INDEX IF NOT EXISTS idx_news_source ON news_items(source_id)'); } catch (e) { /* 忽略 */ }
+for (const t of ['analyses', 'ai_platforms', 'ai_checkins', 'ai_activities']) {
+  try { db.exec(`DROP TABLE IF EXISTS ${t}`); } catch (e) { /* 忽略 */ }
 }
 
 const defaultTemplates = [
@@ -309,6 +299,23 @@ const weeklyTplCount = db.prepare("SELECT COUNT(*) AS c FROM report_templates WH
 if (weeklyTplCount === 0) {
   db.prepare('INSERT INTO report_templates (name, report_type, content, is_default) VALUES (?, ?, ?, 1)')
     .run('默认周报模板', 'weekly', defaultTemplates.find(t => t.report_type === 'weekly').content);
+}
+
+// 预置资讯订阅源（可在页面里增删、停用）
+const newsSrcCount = db.prepare('SELECT COUNT(*) AS c FROM news_sources').get().c;
+if (newsSrcCount === 0) {
+  const ins = db.prepare('INSERT OR IGNORE INTO news_sources (name, url, category, sort) VALUES (?, ?, ?, ?)');
+  [
+    ['量子位', 'https://www.qbitai.com/feed', 'news'],
+    ['雷峰网', 'https://www.leiphone.com/feed', 'news'],
+    ['IT之家', 'https://www.ithome.com/rss/', 'news'],
+    ['爱范儿', 'https://www.ifanr.com/feed', 'news'],
+    ['少数派', 'https://sspai.com/feed', 'news'],
+    ['InfoQ 中文', 'https://www.infoq.cn/feed', 'news'],
+    ['开源中国', 'https://www.oschina.net/news/rss', 'news'],
+    ['199IT', 'https://www.199it.com/feed', 'industry'],
+    ['钛媒体', 'https://www.tmtpost.com/rss.xml', 'industry']
+  ].forEach((s, i) => ins.run(s[0], s[1], s[2], i));
 }
 
 module.exports = db;

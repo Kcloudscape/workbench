@@ -5,7 +5,7 @@ import Todos from './views/Todos.vue';
 import Inbox from './views/Inbox.vue';
 import Insights from './views/Insights.vue';
 import Notes from './views/Notes.vue';
-import AIRadar from './views/AIRadar.vue';
+import News from './views/News.vue';
 import Library from './views/Library.vue';
 
 const routes = [
@@ -16,7 +16,8 @@ const routes = [
   { path: '/reports', name: 'reports', component: Reports, meta: { title: '报告中心' } },
   { path: '/insights', name: 'insights', component: Insights, meta: { title: '数据洞察' } },
   { path: '/notes', name: 'notes', component: Notes, meta: { title: '备忘便签' } },
-  { path: '/ai-radar', name: 'ai-radar', component: AIRadar, meta: { title: 'AI 活动雷达' } }
+  { path: '/news', name: 'news', component: News, meta: { title: '资讯快报' } },
+  { path: '/ai-radar', redirect: '/news' }
 ];
 
 const router = createRouter({

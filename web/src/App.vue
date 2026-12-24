@@ -85,7 +85,7 @@ const modules = [
   { path: '/reports', title: '报告中心', label: '报告', icon: '报' },
   { path: '/insights', title: '数据洞察', label: '洞察', icon: '析' },
   { path: '/notes', title: '备忘便签', label: '备忘', icon: '备' },
-  { path: '/ai-radar', title: 'AI 活动雷达', label: '雷达', icon: 'AI' }
+  { path: '/news', title: '资讯快报', label: '资讯', icon: '讯' }
 ];
 
 const paletteOpen = ref(false);

@@ -3,6 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const db = require('./src/db');
 const { generateReport, periodInfo, todayStr, addDays, weekStart, checkinStreak } = require('./src/report');
+const news = require('./src/news');
 
 const app = express();
 app.use(express.json({ limit: '2mb' }));
@@ -575,93 +576,165 @@ api.post('/inbox/:id/to-note', (req, res) => {
   res.json(db.prepare('SELECT n.*, p.name AS project_name FROM notes n LEFT JOIN projects p ON p.id = n.project_id WHERE n.id = ?').get(r.lastInsertRowid));
 });
 
-// ---------- AI 活动雷达 ----------
-api.get('/ai/platforms', (req, res) => {
+// ---------- 资讯快报 ----------
+const NEWS_CATEGORIES = news.NEWS_CATEGORIES;
+function newsCategory(v) { return NEWS_CATEGORIES.includes(v) ? v : 'news'; }
+
+function newsSourceRow(id) {
+  return db.prepare(`SELECT s.*, (SELECT COUNT(*) FROM news_items i WHERE i.source_id = s.id) AS item_count
+    FROM news_sources s WHERE s.id = ?`).get(id);
+}
+
+api.get('/news', (req, res) => {
+  const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 30));
+  const offset = Math.max(0, Number(req.query.offset) || 0);
+  const where = [];
+  const args = [];
+  if (req.query.category && NEWS_CATEGORIES.includes(req.query.category)) {
+    where.push('category = ?'); args.push(req.query.category);
+  }
+  if (req.query.source_id) { where.push('source_id = ?'); args.push(Number(req.query.source_id)); }
+  if (req.query.starred === '1') where.push('starred = 1');
+  const q = String(req.query.q || '').trim();
+  if (q) {
+    where.push('(title LIKE ? OR summary LIKE ? OR source LIKE ? OR tags LIKE ?)');
+    const like = `%${q}%`;
+    args.push(like, like, like, like);
+  }
+  const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+  const total = db.prepare(`SELECT COUNT(*) AS c FROM news_items ${whereSql}`).get(...args).c;
+  const items = db.prepare(`SELECT * FROM news_items ${whereSql}
+    ORDER BY COALESCE(published_at, fetched_at) DESC, id DESC LIMIT ? OFFSET ?`)
+    .all(...args, limit, offset);
+
+  const counts = { all: 0, news: 0, industry: 0, event: 0, starred: 0 };
+  for (const r of db.prepare('SELECT category, COUNT(*) AS c FROM news_items GROUP BY category').all()) {
+    if (counts[r.category] !== undefined) counts[r.category] = r.c;
+    counts.all += r.c;
+  }
+  counts.starred = db.prepare('SELECT COUNT(*) AS c FROM news_items WHERE starred = 1').get().c;
+
   const today = todayStr();
-  const platforms = db.prepare('SELECT * FROM ai_platforms ORDER BY sort, id').all();
-  const stmt = db.prepare(`SELECT checkin_date FROM ai_checkins WHERE platform = ? ORDER BY checkin_date DESC`);
-  res.json(platforms.map(p => {
-    const dates = stmt.all(p.name).map(r => r.checkin_date);
-    // 连续签到：若今天未签，从昨天往前数
-    const set = new Set(dates);
-    const d = new Date();
-    if (!set.has(today)) { d.setDate(d.getDate() - 1); }
-    let streak = 0;
-    for (;;) {
-      const key = todayStr(d);
-      if (!set.has(key)) break;
-      streak++;
-      d.setDate(d.getDate() - 1);
+  const todayCounts = { all: 0, news: 0, industry: 0, event: 0 };
+  for (const r of db.prepare("SELECT category, COUNT(*) AS c FROM news_items WHERE substr(fetched_at, 1, 10) = ? GROUP BY category").all(today)) {
+    if (todayCounts[r.category] !== undefined) todayCounts[r.category] = r.c;
+    todayCounts.all += r.c;
+  }
+  const meta = db.prepare("SELECT COUNT(*) AS enabled, MAX(last_fetch_at) AS last FROM news_sources WHERE enabled = 1").get();
+  res.json({
+    items, total, counts, today: todayCounts,
+    sourcesEnabled: meta.enabled || 0,
+    lastFetch: meta.last || ''
+  });
+});
+
+api.get('/news/sources', (req, res) => {
+  res.json(db.prepare(`SELECT s.*, (SELECT COUNT(*) FROM news_items i WHERE i.source_id = s.id) AS item_count
+    FROM news_sources s ORDER BY s.sort, s.id`).all());
+});
+
+api.post('/news/sources', async (req, res) => {
+  try {
+    const b = req.body || {};
+    const url = normalizeUrl(b.url);
+    if (!url) return res.status(400).json({ error: '请填写有效的 RSS / Atom 链接' });
+    const dup = db.prepare('SELECT id FROM news_sources WHERE url = ?').get(url);
+    if (dup) return res.status(409).json({ error: '这个订阅源已经添加过了' });
+    const rawName = String(b.name || '').trim();
+    const name = (rawName || hostOf(url)).slice(0, 60);
+    const r = db.prepare('INSERT INTO news_sources (name, url, category) VALUES (?, ?, ?)')
+      .run(name, url, newsCategory(b.category));
+    const id = Number(r.lastInsertRowid);
+    const result = await news.refreshSources(id);
+    const fr = (result.results || [])[0] || null;
+    if (!rawName && fr && fr.feedTitle) {
+      db.prepare('UPDATE news_sources SET name = ? WHERE id = ?').run(fr.feedTitle.slice(0, 60), id);
     }
-    return { ...p, total: dates.length, todayChecked: set.has(today), streak, recent: dates };
-  }));
+    res.json({ source: newsSourceRow(id), result: fr });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
 });
 
-api.post('/ai/platforms', (req, res) => {
-  const { name, url = '', checkin_url = '', color = 'blue' } = req.body || {};
-  if (!name || !name.trim()) return res.status(400).json({ error: '平台名称不能为空' });
-  const r = db.prepare('INSERT INTO ai_platforms (name, url, checkin_url, color) VALUES (?, ?, ?, ?)')
-    .run(name.trim(), url, checkin_url, color);
-  res.json(db.prepare('SELECT * FROM ai_platforms WHERE id = ?').get(r.lastInsertRowid));
-});
-
-api.put('/ai/platforms/:id', (req, res) => {
-  const row = db.prepare('SELECT * FROM ai_platforms WHERE id = ?').get(req.params.id);
-  if (!row) return res.status(404).json({ error: '平台不存在' });
+api.put('/news/sources/:id', (req, res) => {
+  const row = db.prepare('SELECT * FROM news_sources WHERE id = ?').get(req.params.id);
+  if (!row) return res.status(404).json({ error: '订阅源不存在' });
   const b = req.body || {};
-  db.prepare('UPDATE ai_platforms SET name = ?, url = ?, checkin_url = ?, color = ? WHERE id = ?')
-    .run(b.name ?? row.name, b.url ?? row.url, b.checkin_url ?? row.checkin_url, b.color ?? row.color, row.id);
-  res.json(db.prepare('SELECT * FROM ai_platforms WHERE id = ?').get(row.id));
+  let url = row.url;
+  if (b.url !== undefined) {
+    url = normalizeUrl(b.url);
+    if (!url) return res.status(400).json({ error: '请填写有效的 RSS / Atom 链接' });
+    const dup = db.prepare('SELECT id FROM news_sources WHERE url = ? AND id != ?').get(url, row.id);
+    if (dup) return res.status(409).json({ error: '这个订阅源已经添加过了' });
+  }
+  const name = b.name !== undefined ? (String(b.name).trim() || row.name) : row.name;
+  const category = b.category !== undefined ? newsCategory(b.category) : row.category;
+  const enabled = b.enabled !== undefined ? (b.enabled ? 1 : 0) : row.enabled;
+  const changedUrl = url !== row.url;
+  db.prepare(`UPDATE news_sources SET name = ?, url = ?, category = ?, enabled = ?,
+    last_fetch_at = CASE WHEN ? = 1 THEN NULL ELSE last_fetch_at END,
+    last_status = CASE WHEN ? = 1 THEN '' ELSE last_status END,
+    last_error = CASE WHEN ? = 1 THEN '' ELSE last_error END,
+    last_count = CASE WHEN ? = 1 THEN 0 ELSE last_count END
+    WHERE id = ?`)
+    .run(name, url, category, enabled, changedUrl ? 1 : 0, changedUrl ? 1 : 0, changedUrl ? 1 : 0, changedUrl ? 1 : 0, row.id);
+  res.json(newsSourceRow(row.id));
 });
 
-api.delete('/ai/platforms/:id', (req, res) => {
-  const row = db.prepare('SELECT * FROM ai_platforms WHERE id = ?').get(req.params.id);
-  if (row) db.prepare('DELETE FROM ai_checkins WHERE platform = ?').run(row.name);
-  db.prepare('DELETE FROM ai_platforms WHERE id = ?').run(req.params.id);
+api.delete('/news/sources/:id', (req, res) => {
+  const row = db.prepare('SELECT * FROM news_sources WHERE id = ?').get(req.params.id);
+  if (row) {
+    db.prepare('DELETE FROM news_items WHERE source_id = ?').run(row.id);
+    db.prepare('DELETE FROM news_sources WHERE id = ?').run(row.id);
+  }
   res.json({ ok: true });
 });
 
-api.post('/ai/checkin', (req, res) => {
-  const p = db.prepare('SELECT * FROM ai_platforms WHERE id = ?').get((req.body || {}).id);
-  if (!p) return res.status(404).json({ error: '平台不存在' });
-  const inserted = db.prepare('INSERT OR IGNORE INTO ai_checkins (platform, checkin_date) VALUES (?, ?)')
-    .run(p.name, todayStr());
-  const dates = db.prepare('SELECT checkin_date FROM ai_checkins WHERE platform = ? ORDER BY checkin_date DESC').all(p.name).map(r => r.checkin_date);
-  const set = new Set(dates);
-  const d = new Date();
-  let streak = 0;
-  for (;;) {
-    const key = todayStr(d);
-    if (!set.has(key)) break;
-    streak++;
-    d.setDate(d.getDate() - 1);
+api.post('/news/refresh', async (req, res) => {
+  try {
+    const sid = (req.body || {}).source_id;
+    const r = await news.refreshSources(sid ? Number(sid) : null);
+    res.json(r);
+  } catch (e) {
+    res.status(500).json({ error: e.message });
   }
-  res.json({ firstTime: inserted.changes > 0, todayChecked: true, streak, total: dates.length });
 });
 
-api.get('/ai/activities', (req, res) => {
-  res.json(db.prepare('SELECT * FROM ai_activities ORDER BY (end_date IS NULL), end_date, id DESC').all());
-});
-
-api.post('/ai/activities', (req, res) => {
-  const { platform, title, url = '', reward = '', start_date = null, end_date = null } = req.body || {};
-  if (!title || !String(title).trim()) return res.status(400).json({ error: '活动标题不能为空' });
-  const r = db.prepare('INSERT INTO ai_activities (platform, title, url, reward, start_date, end_date) VALUES (?, ?, ?, ?, ?, ?)')
-    .run(String(platform || '').trim(), String(title).trim(), url, reward, start_date, end_date);
-  res.json(db.prepare('SELECT * FROM ai_activities WHERE id = ?').get(r.lastInsertRowid));
-});
-
-api.put('/ai/activities/:id', (req, res) => {
-  const row = db.prepare('SELECT * FROM ai_activities WHERE id = ?').get(req.params.id);
-  if (!row) return res.status(404).json({ error: '活动不存在' });
+// 手动 / agent 投稿一条资讯（新闻、行业报告、活动均可）
+api.post('/news/items', (req, res) => {
   const b = req.body || {};
-  db.prepare('UPDATE ai_activities SET platform = ?, title = ?, url = ?, reward = ?, start_date = ?, end_date = ? WHERE id = ?')
-    .run(b.platform ?? row.platform, b.title ?? row.title, b.url ?? row.url, b.reward ?? row.reward, b.start_date ?? row.start_date, b.end_date ?? row.end_date, row.id);
-  res.json(db.prepare('SELECT * FROM ai_activities WHERE id = ?').get(row.id));
+  const title = String(b.title || '').trim().slice(0, 200);
+  if (!title) return res.status(400).json({ error: '标题不能为空' });
+  const url = normalizeUrl(b.url);
+  if (!url) return res.status(400).json({ error: '请填写有效的原文链接' });
+  const dup = db.prepare('SELECT id FROM news_items WHERE url = ?').get(url);
+  if (dup) return res.status(409).json({ error: '这条链接已经在资讯列表里了' });
+  const source = String(b.source || '').trim().slice(0, 60) || hostOf(url);
+  const summary = String(b.summary || '').trim().slice(0, 500);
+  const tags = cleanTags(b.tags);
+  let published = '';
+  if (b.published_at) {
+    const d = new Date(b.published_at);
+    if (!isNaN(d.getTime())) published = news.fmtLocal(d);
+  }
+  if (!published) published = db.prepare("SELECT datetime('now','localtime') AS d").get().d;
+  const r = db.prepare('INSERT INTO news_items (source, category, title, url, summary, tags, published_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .run(source, newsCategory(b.category), title, url, summary, tags, published);
+  res.json(db.prepare('SELECT * FROM news_items WHERE id = ?').get(r.lastInsertRowid));
 });
 
-api.delete('/ai/activities/:id', (req, res) => {
-  db.prepare('DELETE FROM ai_activities WHERE id = ?').run(req.params.id);
+api.put('/news/items/:id', (req, res) => {
+  const row = db.prepare('SELECT * FROM news_items WHERE id = ?').get(req.params.id);
+  if (!row) return res.status(404).json({ error: '资讯不存在' });
+  const b = req.body || {};
+  const starred = b.starred !== undefined ? (b.starred ? 1 : 0) : row.starred;
+  const tags = b.tags !== undefined ? cleanTags(b.tags) : row.tags;
+  db.prepare('UPDATE news_items SET starred = ?, tags = ? WHERE id = ?').run(starred, tags, row.id);
+  res.json(db.prepare('SELECT * FROM news_items WHERE id = ?').get(row.id));
+});
+
+api.delete('/news/items/:id', (req, res) => {
+  db.prepare('DELETE FROM news_items WHERE id = ?').run(req.params.id);
   res.json({ ok: true });
 });
 
@@ -727,8 +800,9 @@ api.get('/briefing', (req, res) => {
     WHERE t.done = 0 AND t.due_date IS NOT NULL AND t.due_date <= date('now','localtime','+7 days')
     ORDER BY t.due_date LIMIT 5
   `).all();
-  const checkedSet = new Set(db.prepare('SELECT DISTINCT platform FROM ai_checkins WHERE checkin_date = ?').all(today).map(r => r.platform));
-  const unchecked = db.prepare('SELECT name FROM ai_platforms ORDER BY sort, id').all().map(p => p.name).filter(n => !checkedSet.has(n));
+  const newsToday = db.prepare("SELECT COUNT(*) AS c FROM news_items WHERE substr(fetched_at, 1, 10) = ?").get(today).c;
+  const newsLatest = db.prepare(`SELECT id, title, source, category, url, published_at FROM news_items
+    ORDER BY COALESCE(published_at, fetched_at) DESC, id DESC LIMIT 1`).get() || null;
   // 本周投入 & 上周周报
   const weekStartStr = weekStart(today);
   const weekLogs = db.prepare('SELECT COUNT(*) AS c FROM project_logs WHERE log_date >= ? AND log_date <= ?').get(weekStartStr, today).c;
@@ -742,7 +816,8 @@ api.get('/briefing', (req, res) => {
       : [],
     todayTodos,
     dueSoon,
-    unchecked,
+    newsToday,
+    newsLatest,
     streak: checkinStreak(),
     weekStart: weekStartStr,
     weekLogs,
@@ -772,7 +847,7 @@ api.get('/insights', (req, res) => {
 // ---------- 全局搜索 ----------
 api.get('/search', (req, res) => {
   const q = String(req.query.q || '').trim();
-  const empty = { projects: [], todos: [], logs: [], notes: [], reports: [], activities: [], links: [] };
+  const empty = { projects: [], todos: [], logs: [], notes: [], reports: [], news: [], links: [] };
   if (!q) return res.json(empty);
   const like = `%${q}%`;
   res.json({
@@ -781,7 +856,7 @@ api.get('/search', (req, res) => {
     logs: db.prepare(`SELECT pl.id, pl.log_date, pl.type, pl.title, p.name AS project_name FROM project_logs pl JOIN projects p ON p.id = pl.project_id WHERE pl.title LIKE ? OR pl.content LIKE ? ORDER BY pl.log_date DESC LIMIT 8`).all(like, like),
     notes: db.prepare('SELECT id, content, updated_at FROM notes WHERE deleted_at IS NULL AND (content LIKE ? OR tags LIKE ?) ORDER BY updated_at DESC LIMIT 5').all(like, like),
     reports: db.prepare('SELECT id, report_type, period_key, title FROM reports WHERE title LIKE ? OR content LIKE ? ORDER BY period_key DESC LIMIT 5').all(like, like),
-    activities: db.prepare('SELECT id, platform, title, url FROM ai_activities WHERE title LIKE ? ORDER BY id DESC LIMIT 5').all(like),
+    news: db.prepare('SELECT id, title, url, source, category, published_at FROM news_items WHERE title LIKE ? OR summary LIKE ? OR tags LIKE ? ORDER BY COALESCE(published_at, fetched_at) DESC, id DESC LIMIT 5').all(like, like, like),
     links: db.prepare('SELECT id, title, url, summary FROM links WHERE title LIKE ? OR summary LIKE ? OR url LIKE ? ORDER BY created_at DESC LIMIT 5').all(like, like, like)
   });
 });
@@ -1265,4 +1340,5 @@ function ensureLastWeekReport() {
 app.listen(PORT, () => {
   console.log(`个人工作台已启动: http://localhost:${PORT}`);
   ensureLastWeekReport();
+  news.startNewsScheduler();
 });

@@ -79,7 +79,7 @@ const mode = ref('search');
 const q = ref('');
 const sel = ref(0);
 const inputEl = ref(null);
-const results = ref({ projects: [], todos: [], logs: [], notes: [], reports: [], activities: [], links: [] });
+const results = ref({ projects: [], todos: [], logs: [], notes: [], reports: [], news: [], links: [] });
 const projects = ref([]);
 const capturing = ref(false);
 let debounceTimer = null;
@@ -94,7 +94,7 @@ const actions = [
   { kind: '报', label: '打开报告中心', hint: '/reports', route: '/reports' },
   { kind: '析', label: '打开数据洞察', hint: '/insights', route: '/insights' },
   { kind: '备', label: '打开备忘便签', hint: '/notes', route: '/notes' },
-  { kind: '雷', label: '打开 AI 活动雷达', hint: '/ai-radar', route: '/ai-radar' }
+  { kind: '讯', label: '打开资讯快报', hint: '/news', route: '/news' }
 ];
 
 const groupMeta = {
@@ -104,7 +104,7 @@ const groupMeta = {
   links: { label: '收藏', route: '/inbox' },
   notes: { label: '便签', route: '/notes' },
   reports: { label: '报告', route: '/reports' },
-  activities: { label: '活动', route: '/ai-radar' }
+  news: { label: '资讯', route: '/news' }
 };
 
 const searchGroups = computed(() => {
@@ -130,7 +130,7 @@ function shapeResults(raw) {
   r.logs = (raw.logs || []).map(l => ({ ...l, display: l.title, sub: `${l.project_name} · ${l.log_date} · ${l.type}` }));
   r.notes = (raw.notes || []).map(n => ({ ...n, display: n.content.slice(0, 60), sub: n.updated_at }));
   r.reports = (raw.reports || []).map(rp => ({ ...rp, display: rp.title, sub: rp.period_key }));
-  r.activities = (raw.activities || []).map(a => ({ ...a, display: a.title, sub: a.platform }));
+  r.news = (raw.news || []).map(n => ({ ...n, display: n.title, sub: [n.source, n.category === 'event' ? '活动资讯' : n.category === 'industry' ? '行业快报' : '科技新闻'].filter(Boolean).join(' · ') }));
   r.links = (raw.links || []).map(l => ({ ...l, display: l.title, sub: l.url || l.summary }));
   return r;
 }
@@ -201,7 +201,7 @@ function close() {
   open.value = false;
   q.value = '';
   mode.value = 'search';
-  results.value = { projects: [], todos: [], logs: [], notes: [], reports: [], activities: [], links: [] };
+  results.value = { projects: [], todos: [], logs: [], notes: [], reports: [], news: [], links: [] };
   emit('close');
 }
 

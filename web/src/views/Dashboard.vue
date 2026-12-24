@@ -50,11 +50,13 @@
             </div>
           </div>
         </div>
-        <div v-if="briefing.unchecked.length" class="brief-item clickable" @click="$router.push('/ai-radar')">
-          <span class="brief-badge info">签到</span>
+        <div v-if="briefing.newsToday || briefing.newsLatest" class="brief-item clickable" @click="$router.push('/news')">
+          <span class="brief-badge info">资讯</span>
           <div>
-            <div class="brief-main">{{ briefing.unchecked.join(' / ') }} 今日未签</div>
-            <div class="small muted">去 AI 活动雷达打卡记录</div>
+            <div class="brief-main">
+              今日新增 {{ briefing.newsToday || 0 }} 条资讯<template v-if="briefing.newsLatest"> · {{ briefing.newsLatest.title.slice(0, 24) }}{{ briefing.newsLatest.title.length > 24 ? '…' : '' }}</template>
+            </div>
+            <div class="small muted">科技新闻 / 行业快报 / 活动资讯 · 点击查看资讯快报</div>
           </div>
         </div>
         <div v-if="briefing.lastWeekReport" class="brief-item clickable" @click="$router.push('/reports')">
@@ -454,7 +456,7 @@ const wsLink = reactive({ title: '', url: '' });
 const hasBrief = computed(() => {
   const b = briefing.value;
   if (!b) return false;
-  return !!(b.yesterdayReport || b.todayTodos > 0 || b.dueSoon?.length || b.unchecked?.length || b.lastWeekReport);
+  return !!(b.yesterdayReport || b.todayTodos > 0 || b.dueSoon?.length || b.newsToday > 0 || b.newsLatest || b.lastWeekReport);
 });
 
 const statItems = computed(() => [

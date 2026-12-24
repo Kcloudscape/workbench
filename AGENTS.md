@@ -89,18 +89,23 @@
 | POST | `/inbox/:id/to-todo` | 把资料转为待办 |
 | POST | `/inbox/:id/to-note` | 把资料转为便签 |
 
-### AI 活动雷达（活动聚合）
+### 资讯快报（RSS / Atom 聚合）
 
-当用户让你关注/整理 AI 平台活动（免费积分、token 额度、限时活动等）时，提交到工作台的 AI 活动雷达页：
+工作台的资讯快报页会自动拉取已启用的 RSS / Atom 订阅源（每 30 分钟一次），按科技新闻 / 行业快报 / 活动资讯分类。当用户让你整理行业资讯、活动信息或添加订阅源时可用：
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| POST | `/ai/activities` | 提交活动。body: `{ "platform": "豆包", "title": "12月签到送积分", "url": "活动链接", "reward": "奖励描述", "end_date": "2026-12-31" }` |
-| GET | `/ai/activities` | 活动列表 |
-| PUT | `/ai/activities/:id` | 更新活动信息 |
-| DELETE | `/ai/activities/:id` | 删除已过期/失效的活动 |
+| GET | `/news?category=news&q=&limit=30&offset=0` | 资讯列表。`category`: `news` 科技新闻 / `industry` 行业快报 / `event` 活动资讯（不传为全部）；`q` 搜索标题 / 摘要 / 来源 / 标签；`starred=1` 只看收藏；`source_id` 按来源筛选；返回含 `counts`、`today`、`total` |
+| GET | `/news/sources` | 订阅源列表（含 `item_count`、`last_status`、`last_error`） |
+| POST | `/news/sources` | 添加订阅源。body: `{ "url": "https://example.com/feed", "name": "可选", "category": "news" }`，添加后会立即抓取一次 |
+| PUT | `/news/sources/:id` | 修改订阅源：`name` / `url` / `category` / `enabled`（0 暂停 / 1 恢复） |
+| DELETE | `/news/sources/:id` | 删除订阅源（同时移除该源已抓取的资讯） |
+| POST | `/news/refresh` | 立即抓取。body 可为 `{}`（抓取所有启用的源）或 `{ "source_id": 1 }` |
+| POST | `/news/items` | **投稿一条资讯**（活动、报告、新闻均可）。body: `{ "title": "…", "url": "https://…", "category": "event", "source": "可选", "summary": "可选", "tags": "可选,逗号分隔", "published_at": "2026-12-24 10:00" }` |
+| PUT | `/news/items/:id` | 收藏 / 取消收藏：`{ "starred": true }` |
+| DELETE | `/news/items/:id` | 移除一条资讯 |
 
-`platform` 需与平台卡片的名称一致（可用 `GET /ai/platforms` 查看已有平台）。
+> 分类规则：源可指定默认分类；标题命中「峰会 / 大会 / 大赛 / 报名」等或摘要出现「开放报名 / 活动时间」等线索会自动归为 `event`；标题含「报告 / 融资 / 市场 / 财报」等归为 `industry`；其余为 `news`。活动类信息通常没有稳定 RSS，适合由 agent 收集后通过 `/news/items` 提交。
 
 ### 资料库（本地 Markdown 文件夹）
 
