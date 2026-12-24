@@ -327,7 +327,7 @@ if (newsSrcCount === 0) {
   const ins = db.prepare('INSERT OR IGNORE INTO news_sources (name, url, category, sort) VALUES (?, ?, ?, ?)');
   [
     ['量子位', 'https://www.qbitai.com/feed', 'news'],
-    ['雷峰网', 'https://www.leiphone.com/feed', 'news'],
+    ['虎嗅', 'https://www.huxiu.com/rss/0.xml', 'news'],
     ['IT之家', 'https://www.ithome.com/rss/', 'news'],
     ['爱范儿', 'https://www.ifanr.com/feed', 'news'],
     ['少数派', 'https://sspai.com/feed', 'news'],
@@ -351,6 +351,20 @@ if (!hdxSeeded) {
   const ins = db.prepare('INSERT OR IGNORE INTO news_sources (name, url, category, sort) VALUES (?, ?, ?, ?)');
   eventSeeds.forEach((s, i) => ins.run(s[0], s[1], 'event', 20 + i));
   try { db.prepare("INSERT OR REPLACE INTO app_meta (key, value) VALUES ('hdx_event_sources_v1', '1')").run(); } catch (e) { /* 忽略 */ }
+}
+
+// 旧版预置的「雷峰网」RSS 长期返回 502，自动替换为可用的虎嗅（用户自行改过的不动）
+const deadLeiphone = db.prepare("SELECT id FROM news_sources WHERE name = '雷峰网' AND url = 'https://www.leiphone.com/feed'").get();
+const leiphoneSwapped = db.prepare("SELECT value FROM app_meta WHERE key = 'replace_leiphone_v1'").get();
+if (deadLeiphone && !leiphoneSwapped) {
+  const dup = db.prepare("SELECT id FROM news_sources WHERE url = 'https://www.huxiu.com/rss/0.xml'").get();
+  if (dup) {
+    db.prepare('DELETE FROM news_sources WHERE id = ?').run(deadLeiphone.id);
+  } else {
+    db.prepare("UPDATE news_sources SET name = ?, url = ?, last_status = '', last_error = '', last_fetch_at = NULL, last_count = 0 WHERE id = ?")
+      .run('虎嗅', 'https://www.huxiu.com/rss/0.xml', deadLeiphone.id);
+  }
+  try { db.prepare("INSERT OR REPLACE INTO app_meta (key, value) VALUES ('replace_leiphone_v1', '1')").run(); } catch (e) { /* 忽略 */ }
 }
 
 module.exports = db;
