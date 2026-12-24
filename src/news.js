@@ -150,14 +150,101 @@ async function fetchFeedText(url) {
 
 const inFlight = new Map();
 
+// 活动行搜索页：HTML 解析活动卡片（标题、时间、城市、主办方），作为 AI 活动来源
+function isHdxSearch(url) {
+  try {
+    const u = new URL(url);
+    return /(^|\.)huodongxing\.com$/i.test(u.hostname) && u.pathname.startsWith('/search');
+  } catch { return false; }
+}
+
+const pad2 = n => String(n).padStart(2, '0');
+
+function pickEventYear(month, day) {
+  const now = new Date();
+  const candidates = [now.getFullYear() - 1, now.getFullYear(), now.getFullYear() + 1];
+  let best = null;
+  for (const y of candidates) {
+    const d = new Date(y, month - 1, day, 12, 0, 0);
+    if (d.getMonth() !== month - 1 || d.getDate() !== day) continue; // 处理 2 月 29 日之类
+    const diff = Math.abs(d.getTime() - now.getTime());
+    if (!best || diff < best.diff) best = { y, diff };
+  }
+  return best ? best.y : now.getFullYear();
+}
+
+function parseHdxEvents(html, baseUrl) {
+  const blocks = String(html || '').split('search-tab-content-item-mesh').slice(1);
+  const now = new Date();
+  const minTime = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const maxTime = now.getTime() + 180 * 86400000;
+  const items = [];
+  const seen = new Set();
+
+  for (const b of blocks) {
+    const tm = b.match(/class="item-title"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/);
+    if (!tm) continue;
+    const title = cleanText(tm[2]).slice(0, 200);
+    if (!title) continue;
+
+    let url;
+    try { url = new URL(tm[1], baseUrl); } catch { continue; }
+    if (!/^https?:\/\//i.test(url.href)) continue;
+    url.search = '';
+    url.hash = '';
+    const link = url.href.replace(/\/+$/, '');
+    if (seen.has(link)) continue;
+
+    const dm = b.match(/class="date-pp">\s*(\d{1,2})月(\d{1,2})日\s*<span>\s*(\d{1,2}:\d{2})?/);
+    if (!dm) continue;
+    const month = Number(dm[1]);
+    const day = Number(dm[2]);
+    const timeStr = dm[3] || '09:00';
+    const [hh, mm] = timeStr.split(':').map(Number);
+    const year = pickEventYear(month, day);
+    const d = new Date(year, month - 1, day, hh || 0, mm || 0, 0);
+    if (isNaN(d.getTime())) continue;
+    if (d.getTime() < minTime || d.getTime() > maxTime) continue; // 只要今天起 180 天内的活动
+
+    const city = decodeEntities((b.match(/class="item-dress-pp">([\s\S]*?)<\/p>/) || [])[1] || '').replace(/\s+/g, ' ').trim();
+    const org = decodeEntities((b.match(/class="user-name"[^>]*>([\s\S]*?)<\/p>/) || [])[1] || '').replace(/\s+/g, ' ').trim();
+
+    const dateText = `${year}-${pad2(month)}-${pad2(day)} ${pad2(hh || 0)}:${pad2(mm || 0)}`;
+    const parts = [`活动时间：${dateText}`];
+    if (city) parts.push(`地点：${city}`);
+    if (org) parts.push(`主办方：${org}`);
+
+    seen.add(link);
+    items.push({
+      title,
+      url: link,
+      summary: parts.join(' ｜ '),
+      published_at: fmtLocal(d)
+    });
+  }
+  return { title: '活动行 · AI 活动', items };
+}
+
 async function fetchSource(source) {
   try {
-    const xml = await fetchFeedText(source.url);
-    if (!/<(rss|feed|rdf:RDF|item|entry)[\s>]/i.test(xml.slice(0, 4000))) {
-      throw new Error('返回内容不是 RSS/Atom（可能需要登录或站点已改版）');
+    let feedTitle = '';
+    let items;
+    if (isHdxSearch(source.url)) {
+      const html = await fetchFeedText(source.url);
+      const parsed = parseHdxEvents(html, source.url);
+      feedTitle = parsed.title;
+      items = parsed.items;
+      if (!items.length) throw new Error('未解析到近期活动（页面可能改版或暂无结果）');
+    } else {
+      const xml = await fetchFeedText(source.url);
+      if (!/<(rss|feed|rdf:RDF|item|entry)[\s>]/i.test(xml.slice(0, 4000))) {
+        throw new Error('返回内容不是 RSS/Atom（可能需要登录或站点已改版）');
+      }
+      const parsed = parseFeed(xml, source.url);
+      feedTitle = parsed.title;
+      items = parsed.items;
+      if (!items.length) throw new Error(`未解析到 ${MAX_AGE_DAYS} 天内的新条目`);
     }
-    const { title: feedTitle, items } = parseFeed(xml, source.url);
-    if (!items.length) throw new Error(`未解析到 ${MAX_AGE_DAYS} 天内的新条目`);
 
     const find = db.prepare('SELECT id FROM news_items WHERE url = ?');
     const upd = db.prepare('UPDATE news_items SET source_id = ?, source = ?, title = ?, summary = ?, published_at = ?, category = ? WHERE id = ?');
@@ -238,6 +325,7 @@ module.exports = {
   fmtLocal,
   classifyCategory,
   parseFeed,
+  parseHdxEvents,
   refreshSources,
   fetchSourceSafe,
   startNewsScheduler

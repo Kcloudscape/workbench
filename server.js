@@ -4,11 +4,25 @@ const path = require('path');
 const db = require('./src/db');
 const { generateReport, periodInfo, todayStr, addDays, weekStart, checkinStreak } = require('./src/report');
 const news = require('./src/news');
+const runner = require('./src/runner');
 
 const app = express();
 app.use(express.json({ limit: '2mb' }));
 
 const api = express.Router();
+
+// 命令执行相关接口只允许本机访问（即使通过 HOST=0.0.0.0 暴露给局域网，也无法远程执行命令）
+function isLoopback(req) {
+  const ip = req.ip || req.socket?.remoteAddress || '';
+  return ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1';
+}
+api.use((req, res, next) => {
+  const p = req.originalUrl || req.url || '';
+  if ((p.startsWith('/api/services') || /^\/api\/projects\/\d+\/services/.test(p)) && !isLoopback(req)) {
+    return res.status(403).json({ error: '服务运行管理仅允许本机访问' });
+  }
+  next();
+});
 
 const REPORT_TYPES = ['daily', 'weekly', 'monthly', 'quarterly', 'yearly'];
 const TODO_REPEATS = ['', 'daily', 'weekly', 'monthly'];
@@ -158,6 +172,9 @@ api.put('/projects/:id', (req, res) => {
 });
 
 api.delete('/projects/:id', (req, res) => {
+  // 先停掉该项目下所有运行中的服务，再删除项目（级联删除服务配置）
+  const svcRows = db.prepare('SELECT id FROM project_services WHERE project_id = ?').all(req.params.id);
+  for (const s of svcRows) runner.stopService(s.id);
   db.prepare('DELETE FROM projects WHERE id = ?').run(req.params.id);
   res.json({ ok: true });
 });
@@ -195,7 +212,177 @@ api.get('/projects/:id/workspace', (req, res) => {
       (SELECT COUNT(*) FROM todos t WHERE t.project_id = p.id AND t.done = 0) AS open_todos
     FROM projects p WHERE p.id = ?
   `).get(p.id);
-  res.json({ project, logs, todos, notes, milestones, links, reports });
+  const services = db.prepare('SELECT * FROM project_services WHERE project_id = ? ORDER BY sort, id').all(p.id);
+  res.json({ project, logs, todos, notes, milestones, links, reports, services });
+});
+
+// ---------- 项目服务运行管理（前端 / 后端 / 微服务） ----------
+const SERVICE_KINDS = ['frontend', 'backend', 'worker', 'other'];
+
+function cleanServiceBody(b, existing = null) {
+  const pick = (k, d) => (b[k] !== undefined ? b[k] : (existing ? existing[k] : d));
+  const name = String(pick('name', '')).trim().slice(0, 60);
+  if (!name) return { error: '请填写服务名称' };
+  let kind = String(pick('kind', 'frontend')).trim();
+  if (!SERVICE_KINDS.includes(kind)) kind = 'frontend';
+  const rawDir = String(pick('dir', '')).trim();
+  if (!rawDir) return { error: '请填写服务所在文件夹' };
+  const dir = path.resolve(rawDir);
+  if (!runner.dirOk(dir)) return { error: `文件夹不存在或不是目录：${dir}` };
+  const start_cmd = String(pick('start_cmd', '')).trim().slice(0, 500);
+  if (!start_cmd) return { error: '请填写启动命令，例如 npm run dev' };
+  const build_cmd = String(pick('build_cmd', '')).trim().slice(0, 500);
+  const install_cmd = String(pick('install_cmd', '')).trim().slice(0, 500);
+  const portRaw = pick('port', '');
+  let port = null;
+  if (portRaw !== '' && portRaw !== null && portRaw !== undefined) {
+    const n = Number(portRaw);
+    if (!Number.isInteger(n) || n < 1 || n > 65535) return { error: '端口号需为 1-65535 的整数' };
+    port = n;
+  }
+  const env = String(pick('env', '')).trim().slice(0, 3000);
+  const auto_build = pick('auto_build', 0) ? 1 : 0;
+  const sort = Number.isFinite(Number(pick('sort', 0))) ? Number(pick('sort', 0)) : 0;
+  return { data: { name, kind, dir, install_cmd, build_cmd, start_cmd, port, env, auto_build, sort } };
+}
+
+async function serviceRuntimeRow(row) {
+  const rt = runner.getRuntime(row.id);
+  const portReady = row.port ? await runner.checkPort(row.port) : false;
+  return { ...row, runtime: { ...rt, portReady } };
+}
+
+api.get('/projects/:id/services', async (req, res) => {
+  const p = db.prepare('SELECT id FROM projects WHERE id = ?').get(req.params.id);
+  if (!p) return res.status(404).json({ error: '项目不存在' });
+  const rows = db.prepare('SELECT * FROM project_services WHERE project_id = ? ORDER BY sort, id').all(p.id);
+  res.json(await Promise.all(rows.map(serviceRuntimeRow)));
+});
+
+api.post('/projects/:id/services', (req, res) => {
+  const p = db.prepare('SELECT id FROM projects WHERE id = ?').get(req.params.id);
+  if (!p) return res.status(404).json({ error: '项目不存在' });
+  const parsed = cleanServiceBody(req.body || {});
+  if (parsed.error) return res.status(400).json({ error: parsed.error });
+  const d = parsed.data;
+  const maxSort = db.prepare('SELECT COALESCE(MAX(sort), -1) AS m FROM project_services WHERE project_id = ?').get(p.id).m;
+  if (!d.sort) d.sort = maxSort + 1;
+  const r = db.prepare(`INSERT INTO project_services (project_id, name, kind, dir, install_cmd, build_cmd, start_cmd, port, env, auto_build, sort)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    .run(p.id, d.name, d.kind, d.dir, d.install_cmd, d.build_cmd, d.start_cmd, d.port, d.env, d.auto_build, d.sort);
+  const row = db.prepare('SELECT * FROM project_services WHERE id = ?').get(r.lastInsertRowid);
+  res.json({ ...row, runtime: { ...runner.getRuntime(row.id), portReady: false } });
+});
+
+api.put('/services/:id', (req, res) => {
+  const row = db.prepare('SELECT * FROM project_services WHERE id = ?').get(req.params.id);
+  if (!row) return res.status(404).json({ error: '服务不存在' });
+  const parsed = cleanServiceBody(req.body || {}, row);
+  if (parsed.error) return res.status(400).json({ error: parsed.error });
+  const d = parsed.data;
+  db.prepare(`UPDATE project_services SET name = ?, kind = ?, dir = ?, install_cmd = ?, build_cmd = ?, start_cmd = ?,
+    port = ?, env = ?, auto_build = ?, sort = ?, updated_at = datetime('now','localtime') WHERE id = ?`)
+    .run(d.name, d.kind, d.dir, d.install_cmd, d.build_cmd, d.start_cmd, d.port, d.env, d.auto_build, d.sort, row.id);
+  res.json(db.prepare('SELECT * FROM project_services WHERE id = ?').get(row.id));
+});
+
+api.delete('/services/:id', (req, res) => {
+  const row = db.prepare('SELECT * FROM project_services WHERE id = ?').get(req.params.id);
+  if (!row) return res.status(404).json({ error: '服务不存在' });
+  runner.stopService(row.id);
+  db.prepare('DELETE FROM project_services WHERE id = ?').run(row.id);
+  res.json({ ok: true });
+});
+
+api.post('/services/:id/start', (req, res) => {
+  const row = db.prepare('SELECT * FROM project_services WHERE id = ?').get(req.params.id);
+  if (!row) return res.status(404).json({ error: '服务不存在' });
+  const b = req.body || {};
+  const opts = {};
+  if (b.build !== undefined) opts.build = !!b.build;
+  const r = runner.startService(row, opts);
+  if (!r.ok) return res.status(400).json({ error: r.error || '启动失败' });
+  res.json({ ok: true, runtime: runner.getRuntime(row.id) });
+});
+
+api.post('/services/:id/stop', (req, res) => {
+  const row = db.prepare('SELECT * FROM project_services WHERE id = ?').get(req.params.id);
+  if (!row) return res.status(404).json({ error: '服务不存在' });
+  runner.stopService(row.id);
+  res.json({ ok: true, runtime: runner.getRuntime(row.id) });
+});
+
+api.post('/services/:id/restart', async (req, res) => {
+  const row = db.prepare('SELECT * FROM project_services WHERE id = ?').get(req.params.id);
+  if (!row) return res.status(404).json({ error: '服务不存在' });
+  runner.stopService(row.id);
+  const deadline = Date.now() + 5000;
+  while (Date.now() < deadline) {
+    const st = runner.getState(row.id);
+    if (!st.proc && !st.taskProc) break;
+    await new Promise(r => setTimeout(r, 120));
+  }
+  const b = req.body || {};
+  const opts = {};
+  if (b.build !== undefined) opts.build = !!b.build;
+  const r = runner.startService(row, opts);
+  if (!r.ok) return res.status(400).json({ error: r.error || '启动失败' });
+  res.json({ ok: true, runtime: runner.getRuntime(row.id) });
+});
+
+api.post('/services/:id/build', (req, res) => {
+  const row = db.prepare('SELECT * FROM project_services WHERE id = ?').get(req.params.id);
+  if (!row) return res.status(404).json({ error: '服务不存在' });
+  const r = runner.buildService(row);
+  if (!r.ok) return res.status(400).json({ error: r.error || '编译失败' });
+  res.json({ ok: true, runtime: runner.getRuntime(row.id) });
+});
+
+api.post('/services/:id/install', (req, res) => {
+  const row = db.prepare('SELECT * FROM project_services WHERE id = ?').get(req.params.id);
+  if (!row) return res.status(404).json({ error: '服务不存在' });
+  const r = runner.installService(row);
+  if (!r.ok) return res.status(400).json({ error: r.error || '安装失败' });
+  res.json({ ok: true, runtime: runner.getRuntime(row.id) });
+});
+
+api.get('/services/:id/logs', async (req, res) => {
+  const row = db.prepare('SELECT * FROM project_services WHERE id = ?').get(req.params.id);
+  if (!row) return res.status(404).json({ error: '服务不存在' });
+  const after = Number(req.query.after) || 0;
+  const rt = runner.getRuntime(row.id);
+  let portReady = false;
+  if (row.port) portReady = await runner.checkPort(row.port);
+  res.json({ runtime: { ...rt, portReady }, logs: runner.getLogs(row.id, after) });
+});
+
+api.post('/services/:id/clear-logs', (req, res) => {
+  runner.clearLogs(req.params.id);
+  res.json({ ok: true });
+});
+
+api.post('/projects/:id/services/start-all', (req, res) => {
+  const p = db.prepare('SELECT id FROM projects WHERE id = ?').get(req.params.id);
+  if (!p) return res.status(404).json({ error: '项目不存在' });
+  const rows = db.prepare('SELECT * FROM project_services WHERE project_id = ? ORDER BY sort, id').all(p.id);
+  if (!rows.length) return res.status(400).json({ error: '还没有配置服务' });
+  const b = req.body || {};
+  const results = [];
+  for (const row of rows) {
+    const opts = {};
+    if (b.build !== undefined) opts.build = !!b.build;
+    const r = runner.startService(row, opts);
+    results.push({ id: row.id, name: row.name, ok: r.ok, error: r.error || '' });
+  }
+  res.json({ ok: true, results });
+});
+
+api.post('/projects/:id/services/stop-all', (req, res) => {
+  const p = db.prepare('SELECT id FROM projects WHERE id = ?').get(req.params.id);
+  if (!p) return res.status(404).json({ error: '项目不存在' });
+  const rows = db.prepare('SELECT * FROM project_services WHERE project_id = ? ORDER BY sort, id').all(p.id);
+  for (const row of rows) runner.stopService(row.id);
+  res.json({ ok: true, stopped: rows.length });
 });
 
 // ---------- 里程碑 ----------
@@ -604,7 +791,10 @@ api.get('/news', (req, res) => {
   const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
   const total = db.prepare(`SELECT COUNT(*) AS c FROM news_items ${whereSql}`).get(...args).c;
   const items = db.prepare(`SELECT * FROM news_items ${whereSql}
-    ORDER BY COALESCE(published_at, fetched_at) DESC, id DESC LIMIT ? OFFSET ?`)
+    ORDER BY CASE WHEN COALESCE(published_at, fetched_at) > datetime('now','localtime') THEN datetime('now','localtime')
+                  ELSE COALESCE(published_at, fetched_at) END DESC,
+             CASE WHEN COALESCE(published_at, fetched_at) > datetime('now','localtime') THEN COALESCE(published_at, fetched_at) END ASC,
+             id DESC LIMIT ? OFFSET ?`)
     .all(...args, limit, offset);
 
   const counts = { all: 0, news: 0, industry: 0, event: 0, starred: 0 };
@@ -637,7 +827,7 @@ api.post('/news/sources', async (req, res) => {
   try {
     const b = req.body || {};
     const url = normalizeUrl(b.url);
-    if (!url) return res.status(400).json({ error: '请填写有效的 RSS / Atom 链接' });
+    if (!url) return res.status(400).json({ error: '请填写有效的 RSS / Atom 或活动行搜索页链接' });
     const dup = db.prepare('SELECT id FROM news_sources WHERE url = ?').get(url);
     if (dup) return res.status(409).json({ error: '这个订阅源已经添加过了' });
     const rawName = String(b.name || '').trim();
@@ -663,7 +853,7 @@ api.put('/news/sources/:id', (req, res) => {
   let url = row.url;
   if (b.url !== undefined) {
     url = normalizeUrl(b.url);
-    if (!url) return res.status(400).json({ error: '请填写有效的 RSS / Atom 链接' });
+    if (!url) return res.status(400).json({ error: '请填写有效的 RSS / Atom 或活动行搜索页链接' });
     const dup = db.prepare('SELECT id FROM news_sources WHERE url = ? AND id != ?').get(url, row.id);
     if (dup) return res.status(409).json({ error: '这个订阅源已经添加过了' });
   }
@@ -1319,6 +1509,8 @@ app.get(/^\/(?!api\/).*/, (req, res) => {
 });
 
 const PORT = process.env.PORT || 5175;
+// 默认仅本机可访问（服务运行管理可执行本机命令，避免局域网未授权访问）；需要局域网访问可设 HOST=0.0.0.0
+const HOST = process.env.HOST || '127.0.0.1';
 
 // 启动补跑：若上周有改动记录且还没有周报，自动生成上周周报
 function ensureLastWeekReport() {
@@ -1337,8 +1529,25 @@ function ensureLastWeekReport() {
   }
 }
 
-app.listen(PORT, () => {
-  console.log(`个人工作台已启动: http://localhost:${PORT}`);
+// 退出时清理由工作台启动的子服务，避免遗留后台进程
+let cleaned = false;
+function cleanupServices() {
+  if (cleaned) return;
+  cleaned = true;
+  try { runner.stopAll(); } catch { /* 忽略 */ }
+}
+process.on('exit', cleanupServices);
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK']) {
+  try {
+    process.on(sig, () => {
+      cleanupServices();
+      setTimeout(() => process.exit(0), 300).unref?.();
+    });
+  } catch { /* 平台不支持该信号时忽略 */ }
+}
+
+app.listen(PORT, HOST, () => {
+  console.log(`个人工作台已启动: http://localhost:${PORT}${HOST === '127.0.0.1' ? '（仅本机访问）' : ''}`);
   ensureLastWeekReport();
   news.startNewsScheduler();
 });

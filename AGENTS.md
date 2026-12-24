@@ -30,7 +30,7 @@
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/projects/:id/workspace` | 一次取回项目工作台全部数据：`{ project, logs, todos, notes, milestones, links, reports }` |
+| GET | `/projects/:id/workspace` | 一次取回项目工作台全部数据：`{ project, logs, todos, notes, milestones, links, reports, services }` |
 | POST | `/milestones` | 新增里程碑。body: `{ "project_id": 1, "title": "完成登录模块" }` |
 | PUT | `/milestones/:id` | 更新/勾选。body: `{ "done": true }`（勾选时自动写入完成日期，并按完成比例同步项目 `progress`） |
 | DELETE | `/milestones/:id` | 删除里程碑 |
@@ -89,9 +89,9 @@
 | POST | `/inbox/:id/to-todo` | 把资料转为待办 |
 | POST | `/inbox/:id/to-note` | 把资料转为便签 |
 
-### 资讯快报（RSS / Atom 聚合）
+### 资讯快报（RSS / Atom / 活动行聚合）
 
-工作台的资讯快报页会自动拉取已启用的 RSS / Atom 订阅源（每 30 分钟一次），按科技新闻 / 行业快报 / 活动资讯分类。当用户让你整理行业资讯、活动信息或添加订阅源时可用：
+工作台的资讯快报页会自动拉取已启用的 RSS / Atom 订阅源与活动行 AI 活动检索页（每 30 分钟一次），按科技新闻 / 行业快报 / 活动资讯分类。当用户让你整理行业资讯、活动信息或添加订阅源时可用：
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
@@ -105,7 +105,28 @@
 | PUT | `/news/items/:id` | 收藏 / 取消收藏：`{ "starred": true }` |
 | DELETE | `/news/items/:id` | 移除一条资讯 |
 
-> 分类规则：源可指定默认分类；标题命中「峰会 / 大会 / 大赛 / 报名」等或摘要出现「开放报名 / 活动时间」等线索会自动归为 `event`；标题含「报告 / 融资 / 市场 / 财报」等归为 `industry`；其余为 `news`。活动类信息通常没有稳定 RSS，适合由 agent 收集后通过 `/news/items` 提交。
+> 分类规则：源可指定默认分类；标题命中「峰会 / 大会 / 大赛 / 报名」等或摘要出现「开放报名 / 活动时间」等线索会自动归为 `event`；标题含「报告 / 融资 / 市场 / 财报」等归为 `industry`；其余为 `news`。除了 RSS，订阅源还支持**活动行检索页**（如 `https://www.huodongxing.com/search?qs=AI`），工作台会解析活动标题、时间、城市与主办方，只保留当天起 180 天内的活动，并在活动列表里按时间从近到远排列；活动类信息也可由 agent 收集后通过 `/news/items` 提交。
+
+### 项目服务运行管理（前端 / 后端 / 微服务）
+
+项目工作台抽屉的「运行」页签可以登记本机多个服务（前端、后端、微服务），按列表顺序一键启动 / 停止 / 编译 / 安装，实时查看日志与端口监听状态。仅允许本机（127.0.0.1）调用，服务默认也只监听本机。
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/projects/:id/services` | 项目服务列表（含 `runtime`: `status` / `pid` / `portReady` / `error` / `buildState`） |
+| POST | `/projects/:id/services` | 新增服务。body: `{ "name": "管理端前端", "kind": "frontend", "dir": "E:/proj/web", "port": 5173, "start_cmd": "npm run dev", "build_cmd": "npm run build", "install_cmd": "npm install", "auto_build": false, "env": "KEY=VALUE\n..." }`，`kind`: `frontend`/`backend`/`worker`/`other`，`dir` 必须存在 |
+| PUT | `/services/:id` | 修改服务配置（字段同上） |
+| DELETE | `/services/:id` | 停止并删除服务 |
+| POST | `/services/:id/start` | 启动服务。body 可传 `{ "build": true }` 先编译再启动（或服务开启 `auto_build`） |
+| POST | `/services/:id/stop` | 停止服务（Windows 下结束整个进程树） |
+| POST | `/services/:id/restart` | 重启服务 |
+| POST | `/services/:id/build` | 仅执行编译命令（服务需处于停止状态） |
+| POST | `/services/:id/install` | 仅执行安装命令（服务需处于停止状态） |
+| GET | `/services/:id/logs?after=0` | 获取增量日志（`logs: [{ seq, t, level, text }]`）与运行时状态（含 `portReady`） |
+| POST | `/services/:id/clear-logs` | 清空内存日志 |
+| POST | `/projects/:id/services/start-all` | 按列表顺序启动项目下全部服务（可传 `{ "build": true }`）；`stop-all` 全部停止 |
+
+> 服务配置保存在 `project_services` 表；日志与运行状态只保存在内存中，工作台重启后会清空并停止所有子进程。
 
 ### 资料库（本地 Markdown 文件夹）
 

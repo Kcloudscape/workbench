@@ -137,6 +137,26 @@ CREATE TABLE IF NOT EXISTS music_tracks (
   created_at TEXT DEFAULT (datetime('now','localtime'))
 );
 
+-- 项目服务：配置本机前端/后端/微服务的目录与安装、编译、启动命令
+CREATE TABLE IF NOT EXISTS project_services (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  kind TEXT DEFAULT 'frontend',
+  dir TEXT NOT NULL,
+  install_cmd TEXT DEFAULT '',
+  build_cmd TEXT DEFAULT '',
+  start_cmd TEXT NOT NULL,
+  port INTEGER,
+  env TEXT DEFAULT '',
+  auto_build INTEGER DEFAULT 0,
+  sort INTEGER DEFAULT 0,
+  created_at TEXT DEFAULT (datetime('now','localtime')),
+  updated_at TEXT DEFAULT (datetime('now','localtime'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_services_project ON project_services(project_id);
+
 -- 资讯快报：订阅源（RSS/Atom）与抓取到的条目
 CREATE TABLE IF NOT EXISTS news_sources (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -316,6 +336,21 @@ if (newsSrcCount === 0) {
     ['199IT', 'https://www.199it.com/feed', 'industry'],
     ['钛媒体', 'https://www.tmtpost.com/rss.xml', 'industry']
   ].forEach((s, i) => ins.run(s[0], s[1], s[2], i));
+}
+
+// 预置 AI 活动来源（活动行检索页：AI / 大模型 / 人工智能 / AI 大会）；用 app_meta 保证只补一次
+db.exec(`CREATE TABLE IF NOT EXISTS app_meta (key TEXT PRIMARY KEY, value TEXT)`);
+const hdxSeeded = db.prepare("SELECT value FROM app_meta WHERE key = 'hdx_event_sources_v1'").get();
+if (!hdxSeeded) {
+  const eventSeeds = [
+    ['AI 活动 · 活动行', 'https://www.huodongxing.com/search?qs=AI'],
+    ['AI 大会 · 活动行', 'https://www.huodongxing.com/search?qs=' + encodeURIComponent('AI 大会')],
+    ['大模型活动 · 活动行', 'https://www.huodongxing.com/search?qs=' + encodeURIComponent('大模型')],
+    ['人工智能大会 · 活动行', 'https://www.huodongxing.com/search?qs=' + encodeURIComponent('人工智能')]
+  ];
+  const ins = db.prepare('INSERT OR IGNORE INTO news_sources (name, url, category, sort) VALUES (?, ?, ?, ?)');
+  eventSeeds.forEach((s, i) => ins.run(s[0], s[1], 'event', 20 + i));
+  try { db.prepare("INSERT OR REPLACE INTO app_meta (key, value) VALUES ('hdx_event_sources_v1', '1')").run(); } catch (e) { /* 忽略 */ }
 }
 
 module.exports = db;

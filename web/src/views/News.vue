@@ -3,7 +3,7 @@
     <div class="row-between page-head anim-rise">
       <div>
         <h1 class="page-title">资讯快报</h1>
-        <p class="page-sub">聚合科技新闻、行业快报与活动资讯 · 自动抓取订阅源，每 30 分钟更新</p>
+        <p class="page-sub">聚合科技新闻、行业快报与 AI 活动 · 自动抓取 RSS 与活动行，每 30 分钟更新</p>
       </div>
       <div class="news-head-acts">
         <button class="btn small" @click="openSourceAdd">+ 订阅源</button>
@@ -129,6 +129,7 @@
           <div class="sec-head" style="margin-bottom:8px;">使用提示</div>
           <ul class="news-tip-list">
             <li>每 30 分钟自动抓取启用的订阅源，也可随时点「立即刷新」。</li>
+            <li>如内置 AI 活动源被删，可在右下「添加订阅源」填入活动行检索页（如 www.huodongxing.com/search?qs=AI）重新接入。</li>
             <li>标题含「融资 / 报告 / 市场」等归入行业快报；含「大会 / 报名 / 征文」等归入活动资讯。</li>
             <li>活动、报告等可点「投稿」手动登记，agent 也能通过接口提交。</li>
             <li>收藏的条目可用顶部「收藏」筛选，适合沉淀到待办或资料库。</li>
@@ -143,7 +144,7 @@
         <div class="modal pop">
           <h3>{{ editingSource ? '编辑订阅源' : '添加订阅源' }}</h3>
           <div class="field">
-            <label>RSS / Atom 链接</label>
+            <label>订阅源链接（RSS / Atom 或活动行检索页）</label>
             <input v-model="sourceForm.url" placeholder="https://example.com/feed" @keyup.enter="saveSource" />
           </div>
           <div class="form-row" style="margin-bottom:12px;">
@@ -160,7 +161,7 @@
             上次抓取：{{ editingSource.last_fetch_at || '尚未抓取' }} · 收录 {{ editingSource.item_count }} 条
             <template v-if="editingSource.last_status === 'error'"> · <span style="color:var(--danger)">{{ editingSource.last_error }}</span></template>
           </div>
-          <div class="small muted" style="margin-bottom:14px;">只读取公开的 RSS / Atom，不涉及账号登录；添加后会立即抓取一次。</div>
+          <div class="small muted" style="margin-bottom:14px;">支持公开的 RSS / Atom，以及活动行搜索页链接（自动解析活动标题、时间、城市与主办方）；不涉及账号登录，添加后会立即抓取一次。</div>
           <div class="modal-foot">
             <button v-if="editingSource" class="btn small danger" style="margin-right:auto;" @click="removeSource(editingSource)">删除</button>
             <button class="btn" @click="sourceModal = false">取消</button>
@@ -411,7 +412,7 @@ function openSourceEdit(s) {
 }
 
 async function saveSource() {
-  if (!sourceForm.url.trim()) return showFlash('请填写 RSS / Atom 链接');
+  if (!sourceForm.url.trim()) return showFlash('请填写 RSS / Atom 或活动行检索页链接');
   sourceSaving.value = true;
   try {
     if (editingSource.value) {

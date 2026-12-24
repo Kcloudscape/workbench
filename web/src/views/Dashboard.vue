@@ -392,7 +392,7 @@
           </template>
 
           <!-- 报告 -->
-          <template v-else>
+          <template v-else-if="drawerTab === 'reports'">
             <div v-if="ws && ws.reports.length" class="dw-list">
               <div v-for="r in ws.reports" :key="r.id" class="dw-row clickable" @click="goReports">
                 <div class="dw-row-main">
@@ -403,6 +403,60 @@
             </div>
             <div v-else class="empty" style="padding:20px 0;">还没有包含该项目记录的报告</div>
           </template>
+
+          <!-- 运行：本机服务启停 -->
+          <template v-else>
+            <div class="svc-bar">
+              <div class="small muted">配置项目里的前端 / 后端 / 微服务文件夹与命令，一键启动、编译、看日志</div>
+              <div class="svc-bar-acts">
+                <button class="btn small" @click="openServiceModal()">＋ 添加服务</button>
+                <button class="btn small primary" :disabled="!services.length" @click="startAllServices">▶ 全部启动</button>
+                <button class="btn small" :disabled="!services.length" @click="stopAllServices">■ 全部停止</button>
+              </div>
+            </div>
+            <div v-if="services.length" class="svc-list">
+              <div v-for="s in services" :key="s.id" class="svc-card" :class="'st-' + svcStatusKey(s)">
+                <div class="svc-head">
+                  <div class="svc-titleline">
+                    <span class="svc-dot" :class="'st-' + svcStatusKey(s)"></span>
+                    <span class="svc-name">{{ s.name }}</span>
+                    <span class="svc-kind" :class="'k-' + s.kind">{{ kindLabel(s.kind) }}</span>
+                    <span class="svc-state" :class="'st-' + svcStatusKey(s)">{{ svcStatusText(s) }}</span>
+                  </div>
+                  <div class="svc-btns">
+                    <button v-if="isRunning(s) || isBusy(s)" class="btn tiny danger" @click="stopService(s)">停止</button>
+                    <button v-else class="btn tiny primary" @click="startService(s)">启动</button>
+                    <button class="btn tiny" :disabled="isRunning(s) || isBusy(s) || !s.build_cmd" :title="s.build_cmd ? '执行编译命令' : '未配置编译命令'" @click="buildService(s)">编译</button>
+                    <button v-if="s.install_cmd" class="btn tiny" :disabled="isRunning(s) || isBusy(s)" title="仅首次或依赖变更时需要" @click="installService(s)">安装</button>
+                    <button v-if="s.port" class="btn tiny" :disabled="!portOpen(s)" :title="portOpen(s) ? '在浏览器打开本机服务' : '端口尚未监听'" @click="openServiceUrl(s)">打开</button>
+                    <button class="btn tiny" @click="openServiceModal(s)">编辑</button>
+                    <button class="btn tiny" @click="removeService(s)">删除</button>
+                  </div>
+                </div>
+                <div class="svc-meta small muted">
+                  <span class="svc-dir" :title="s.dir">{{ s.dir }}</span>
+                  <span v-if="s.port" class="svc-port" :class="{ ready: portOpen(s) }">
+                    :{{ s.port }} {{ portOpen(s) ? '已就绪' : (isRunning(s) ? '等待监听' : '未监听') }}
+                  </span>
+                </div>
+                <div class="svc-cmd small">
+                  <code>{{ s.start_cmd }}</code>
+                  <span v-if="s.auto_build && s.build_cmd" class="svc-flag">启动前编译</span>
+                  <span v-if="s.runtime && s.runtime.pid" class="svc-pid">PID {{ s.runtime.pid }}</span>
+                </div>
+                <div v-if="s.runtime && s.runtime.error" class="svc-err small">{{ s.runtime.error }}</div>
+                <div class="svc-logbar">
+                  <button class="linklike small" @click="toggleLogs(s)">{{ logsOpen[s.id] ? '收起日志' : '查看日志' }}<template v-if="logCount(s)">（{{ logCount(s) }}）</template></button>
+                  <button v-if="logsOpen[s.id]" class="linklike small muted" @click="clearServiceLogs(s)">清空</button>
+                </div>
+                <div v-if="logsOpen[s.id]" class="svc-logs" :ref="el => setLogEl(s.id, el)">
+                  <div v-if="!serviceLogs[s.id] || !serviceLogs[s.id].length" class="svc-log-empty">暂无日志，启动服务后在这里查看输出</div>
+                  <div v-for="l in (serviceLogs[s.id] || [])" :key="l.seq" class="svc-log-line" :class="'lv-' + l.level"><span class="svc-log-t">{{ l.t }}</span>{{ l.text }}</div>
+                </div>
+              </div>
+            </div>
+            <div v-else class="empty" style="padding:20px 0;">还没有配置服务。点「添加服务」，填入前端 / 后端文件夹和启动命令，就能在这里一键启停、编译、看日志</div>
+          </template>
         </div>
 
         <!-- 底栏：操作按钮右下角 -->
@@ -412,11 +466,64 @@
         </footer>
       </div>
     </Transition>
+
+    <!-- 添加 / 编辑服务 -->
+    <Transition name="fade">
+      <div v-if="showServiceModal" class="modal-mask" @click.self="showServiceModal = false">
+        <div class="modal pop svc-modal">
+          <h3>{{ editingService ? '编辑服务' : '添加服务' }}</h3>
+          <div class="form-row" style="margin-bottom:12px;">
+            <div class="field" style="flex:1 1 200px;margin-bottom:0;">
+              <label>服务名称</label>
+              <input v-model="serviceForm.name" placeholder="如：管理端前端 / 用户服务" />
+            </div>
+            <div class="field" style="flex:0 0 130px;margin-bottom:0;">
+              <label>类型</label>
+              <SelectMenu v-model="serviceForm.kind" :options="kindOptions" style="width:100%;" />
+            </div>
+          </div>
+          <div class="field">
+            <label>服务文件夹</label>
+            <input v-model="serviceForm.dir" placeholder="如：E:\Projects\my-app\web" />
+          </div>
+          <div class="form-row" style="margin-bottom:12px;">
+            <div class="field" style="flex:0 0 160px;margin-bottom:0;">
+              <label>端口（可选）</label>
+              <input v-model="serviceForm.port" type="number" min="1" max="65535" placeholder="如 5173" />
+            </div>
+            <div class="field" style="flex:1 1 200px;margin-bottom:0;">
+              <label>启动命令</label>
+              <input v-model="serviceForm.start_cmd" placeholder="如：npm run dev" />
+            </div>
+          </div>
+          <div class="field">
+            <label>编译命令（可选）</label>
+            <input v-model="serviceForm.build_cmd" placeholder="如：npm run build / mvn -DskipTests package / go build ./..." />
+          </div>
+          <div class="field">
+            <label>安装命令（可选）</label>
+            <input v-model="serviceForm.install_cmd" placeholder="如：npm install / pip install -r requirements.txt" />
+          </div>
+          <label class="svc-check"><input type="checkbox" v-model="serviceForm.auto_build" /> 启动前自动执行编译命令（编译成功后才会启动）</label>
+          <div class="field" style="margin-top:10px;">
+            <label>环境变量（可选，每行一条 KEY=VALUE）</label>
+            <textarea v-model="serviceForm.env" rows="2" placeholder="NODE_ENV=development&#10;VITE_API_BASE=http://localhost:8080"></textarea>
+          </div>
+          <div class="small muted" style="margin-bottom:12px;line-height:1.6;">
+            命令会在所填文件夹下通过系统终端执行；请确保 node / java / go 等命令已配置到 PATH。启动顺序按列表顺序，前端/后端多个微服务可分别添加后「全部启动」。
+          </div>
+          <div style="display:flex;justify-content:flex-end;gap:10px;">
+            <button class="btn" @click="showServiceModal = false">取消</button>
+            <button class="btn primary" @click="saveService">保存</button>
+          </div>
+        </div>
+      </div>
+    </Transition>
   </div>
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted } from 'vue';
+import { ref, reactive, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue';
 import { useRouter } from 'vue-router';
 import { api, STATUSES, LOG_TYPES, todayStr } from '../api';
 import SelectMenu from '../components/SelectMenu.vue';
@@ -452,6 +559,221 @@ const newTodo = ref('');
 const newMilestone = ref('');
 const newNote = ref('');
 const wsLink = reactive({ title: '', url: '' });
+
+// ---------- 项目服务运行 ----------
+const services = ref([]);
+const showServiceModal = ref(false);
+const editingService = ref(null);
+const kindOptions = [
+  { value: 'frontend', label: '前端' },
+  { value: 'backend', label: '后端' },
+  { value: 'worker', label: '微服务' },
+  { value: 'other', label: '其他' }
+];
+const serviceForm = reactive({
+  name: '', kind: 'frontend', dir: '', port: '', start_cmd: '', build_cmd: '', install_cmd: '', auto_build: false, env: ''
+});
+const logsOpen = reactive({});
+const serviceLogs = reactive({});
+const logSeq = {};
+const logEls = new Map();
+let svcTimer = null;
+let svcPolling = false;
+
+function setLogEl(id, el) {
+  if (el) logEls.set(Number(id), el);
+  else logEls.delete(Number(id));
+}
+function kindLabel(k) {
+  return { frontend: '前端', backend: '后端', worker: '微服务', other: '其他' }[k] || '服务';
+}
+function svcStatusKey(s) {
+  const st = (s.runtime && s.runtime.status) || 'stopped';
+  if (st === 'building') return 'building';
+  if (st === 'installing') return 'installing';
+  if (st === 'stopping') return 'stopping';
+  if (st === 'error') return 'error';
+  if (st === 'running') return 'running';
+  if (st === 'exited') return 'exited';
+  return 'stopped';
+}
+function svcStatusText(s) {
+  return {
+    running: '运行中', building: '编译中', installing: '安装中', stopping: '停止中',
+    error: '异常', exited: '已退出', stopped: '未启动'
+  }[svcStatusKey(s)] || '未启动';
+}
+function isRunning(s) {
+  const st = s.runtime && s.runtime.status;
+  return st === 'running' || st === 'stopping';
+}
+function isBusy(s) {
+  const st = s.runtime && s.runtime.status;
+  return st === 'building' || st === 'installing';
+}
+function portOpen(s) {
+  return !!(s.runtime && s.runtime.portReady);
+}
+function logCount(s) {
+  return serviceLogs[s.id] ? serviceLogs[s.id].length : 0;
+}
+
+async function loadServices(silent = false) {
+  const p = detailProject.value;
+  if (!p) return;
+  try {
+    const data = await api.get(`/api/projects/${p.id}/services`);
+    if (!detailProject.value || detailProject.value.id !== p.id) return;
+    services.value = Array.isArray(data) ? data : [];
+  } catch (e) {
+    if (!silent) alert(e.message);
+  }
+}
+
+async function fetchServiceLogs(id, reset = false) {
+  const key = String(id);
+  const after = reset ? 0 : (logSeq[key] || 0);
+  try {
+    const res = await api.get(`/api/services/${id}/logs?after=${after}`);
+    const box = logEls.get(Number(id));
+    const nearBottom = !box || (box.scrollHeight - box.scrollTop - box.clientHeight < 80);
+    const list = res.logs || [];
+    if (reset) serviceLogs[key] = list;
+    else if (list.length) serviceLogs[key] = [...(serviceLogs[key] || []), ...list].slice(-400);
+    else if (!serviceLogs[key]) serviceLogs[key] = [];
+    if (list.length) logSeq[key] = list[list.length - 1].seq;
+    else if (reset) logSeq[key] = res.runtime ? (res.runtime.seq || 0) : 0;
+    const row = services.value.find(s => s.id === Number(id));
+    if (row && res.runtime) row.runtime = res.runtime;
+    if (nearBottom && list.length) {
+      nextTick(() => {
+        const b = logEls.get(Number(id));
+        if (b) b.scrollTop = b.scrollHeight;
+      });
+    }
+  } catch { /* 保留已有日志 */ }
+}
+
+async function pollServices() {
+  if (!detailProject.value || drawerTab.value !== 'services' || svcPolling) return;
+  svcPolling = true;
+  try {
+    await loadServices(true);
+    for (const key of Object.keys(logsOpen)) {
+      if (!logsOpen[key]) continue;
+      if (!services.value.some(s => String(s.id) === key)) continue;
+      await fetchServiceLogs(key, false);
+    }
+  } finally {
+    svcPolling = false;
+  }
+}
+function startSvcPolling() {
+  stopSvcPolling();
+  svcTimer = setInterval(pollServices, 1500);
+}
+function stopSvcPolling() {
+  if (svcTimer) { clearInterval(svcTimer); svcTimer = null; }
+}
+
+function toggleLogs(s) {
+  const key = String(s.id);
+  if (logsOpen[key]) { logsOpen[key] = false; return; }
+  logsOpen[key] = true;
+  logSeq[key] = 0;
+  serviceLogs[key] = [];
+  fetchServiceLogs(s.id, true);
+}
+
+async function clearServiceLogs(s) {
+  try {
+    await api.post(`/api/services/${s.id}/clear-logs`);
+    const key = String(s.id);
+    serviceLogs[key] = [];
+    logSeq[key] = 0;
+  } catch (e) { alert(e.message); }
+}
+
+function openServiceModal(s = null) {
+  editingService.value = s;
+  Object.assign(serviceForm, s ? {
+    name: s.name, kind: s.kind || 'frontend', dir: s.dir, port: s.port || '',
+    start_cmd: s.start_cmd, build_cmd: s.build_cmd || '', install_cmd: s.install_cmd || '',
+    auto_build: !!s.auto_build, env: s.env || ''
+  } : {
+    name: '', kind: 'frontend', dir: '', port: '', start_cmd: '', build_cmd: '', install_cmd: '', auto_build: false, env: ''
+  });
+  showServiceModal.value = true;
+}
+
+async function saveService() {
+  if (!detailProject.value) return;
+  const body = {
+    ...serviceForm,
+    port: serviceForm.port === '' || serviceForm.port === null ? null : serviceForm.port
+  };
+  try {
+    if (editingService.value) {
+      await api.put(`/api/services/${editingService.value.id}`, body);
+    } else {
+      await api.post(`/api/projects/${detailProject.value.id}/services`, body);
+    }
+    showServiceModal.value = false;
+    await reloadWorkspace();
+    await loadServices(true);
+  } catch (e) { alert(e.message); }
+}
+
+async function removeService(s) {
+  if (!confirm(`删除服务「${s.name}」？正在运行的进程会先被停止。`)) return;
+  try {
+    await api.del(`/api/services/${s.id}`);
+    delete logsOpen[String(s.id)];
+    delete serviceLogs[String(s.id)];
+    delete logSeq[String(s.id)];
+    logEls.delete(Number(s.id));
+    await reloadWorkspace();
+    await loadServices(true);
+  } catch (e) { alert(e.message); }
+}
+
+async function servicePost(s, action, label) {
+  try {
+    await api.post(`/api/services/${s.id}/${action}`);
+    await loadServices(true);
+    if (logsOpen[String(s.id)]) fetchServiceLogs(s.id, false);
+  } catch (e) {
+    alert(e.message);
+    loadServices(true);
+  }
+}
+function startService(s) { return servicePost(s, 'start', '启动'); }
+function stopService(s) { return servicePost(s, 'stop', '停止'); }
+function buildService(s) { return servicePost(s, 'build', '编译'); }
+function installService(s) { return servicePost(s, 'install', '安装'); }
+
+async function startAllServices() {
+  if (!detailProject.value) return;
+  try {
+    const res = await api.post(`/api/projects/${detailProject.value.id}/services/start-all`);
+    const failed = (res.results || []).filter(r => !r.ok);
+    if (failed.length) {
+      alert('部分服务启动失败：\n' + failed.map(f => `${f.name}：${f.error}`).join('\n'));
+    }
+    await loadServices(true);
+  } catch (e) { alert(e.message); }
+}
+async function stopAllServices() {
+  if (!detailProject.value) return;
+  try {
+    await api.post(`/api/projects/${detailProject.value.id}/services/stop-all`);
+    await loadServices(true);
+  } catch (e) { alert(e.message); }
+}
+function openServiceUrl(s) {
+  if (!s.port) return;
+  window.open(`http://localhost:${s.port}`, '_blank', 'noopener');
+}
 
 const hasBrief = computed(() => {
   const b = briefing.value;
@@ -497,7 +819,8 @@ const drawerTabs = computed(() => {
       { key: 'milestones', label: '里程碑', count: null },
       { key: 'notes', label: '便签', count: null },
       { key: 'links', label: '资料', count: null },
-      { key: 'reports', label: '报告', count: null }
+      { key: 'reports', label: '报告', count: null },
+      { key: 'services', label: '运行', count: null }
     ];
   }
   return [
@@ -506,7 +829,8 @@ const drawerTabs = computed(() => {
     { key: 'milestones', label: '里程碑', count: w.milestones.length },
     { key: 'notes', label: '便签', count: w.notes.length },
     { key: 'links', label: '资料', count: w.links.length },
-    { key: 'reports', label: '报告', count: w.reports.length }
+    { key: 'reports', label: '报告', count: w.reports.length },
+    { key: 'services', label: '运行', count: w.services ? w.services.length : 0 }
   ];
 });
 
@@ -812,6 +1136,16 @@ async function doCheckin() {
     checkinLoading.value = false;
   }
 }
+
+watch([drawerTab, () => detailProject.value && detailProject.value.id], ([tab, pid]) => {
+  if (tab === 'services' && pid) {
+    loadServices(true);
+    startSvcPolling();
+  } else {
+    stopSvcPolling();
+  }
+});
+onBeforeUnmount(stopSvcPolling);
 
 onMounted(loadAll);
 </script>

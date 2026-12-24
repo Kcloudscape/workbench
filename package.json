@@ -2,7 +2,7 @@
   "name": "personal-workbench",
   "version": "0.1.0",
   "private": true,
-  "description": "个人工作台：项目驾驶舱 / 待办 / 收集箱 / 资料库 / 报告中心 / 数据洞察 / 备忘便签 / 资讯快报",
+  "description": "个人工作台：项目驾驶舱 / 服务运行 / 待办 / 收集箱 / 资料库 / 报告中心 / 数据洞察 / 备忘便签 / 资讯快报",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
