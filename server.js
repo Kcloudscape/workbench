@@ -1316,7 +1316,7 @@ function libBuildTree(lib) {
     id: lib.id, name: lib.name, path: lib.path, desc: lib.desc || '',
     exists: exists && isDir, docCount: 0, words: 0, totalSize: 0,
     mtime: 0, mtimeText: '', summary: lib.desc || '',
-    indexPath: '', indexLabel: '', groups: [], ordered: [], truncated: false
+    indexPath: '', indexLabel: '', groups: [], tree: { dirs: [], docs: [], count: 0 }, ordered: [], truncated: false
   };
   if (!exists || !isDir) return base;
 
@@ -1351,6 +1351,54 @@ function libBuildTree(lib) {
     .map(i => ({ path: i.path, label: i.title || i.name, title: i.title || i.name, words: i.words, mtime: i.mtime }));
   if (rest.length) groups.push({ title: groups.length ? '其它文档' : '全部文档', items: rest });
 
+  // 按真实文件夹层级组织目录树（索引文档单独作为「首页」，不重复进树）
+  const labelOf = new Map();
+  for (const g of groups) for (const it of g.items) if (it.label && !labelOf.has(it.path)) labelOf.set(it.path, it.label);
+  const treeRoot = { name: '', path: '', count: 0, words: 0, dirs: [], docs: [] };
+  const dirMap = new Map();
+  for (const info of infos) {
+    if (idxDoc && info.path === idxDoc.path) continue;
+    const parts = info.path.split('/');
+    const fileName = parts[parts.length - 1];
+    let node = treeRoot;
+    let acc = '';
+    for (const dirName of parts.slice(0, -1)) {
+      acc = acc ? acc + '/' + dirName : dirName;
+      let child = dirMap.get(acc);
+      if (!child) {
+        child = { name: dirName, path: acc, count: 0, words: 0, dirs: [], docs: [] };
+        dirMap.set(acc, child);
+        node.dirs.push(child);
+      }
+      node = child;
+    }
+    node.docs.push({
+      path: info.path,
+      name: fileName,
+      label: labelOf.get(info.path) || info.title || info.name || fileName,
+      title: info.title || info.name || fileName,
+      words: info.words,
+      mtime: info.mtime
+    });
+  }
+  const collator = new Intl.Collator('zh-Hans-CN', { numeric: true, sensitivity: 'base' });
+  const docRank = name => (/^(readme|index|目录|首页)\.(md|markdown|txt)$/i.test(name) ? 0 : 1);
+  const sortTree = node => {
+    node.dirs.sort((a, b) => collator.compare(a.name, b.name));
+    node.docs.sort((a, b) => (docRank(a.name) - docRank(b.name)) || collator.compare(a.name, b.name));
+    let count = node.docs.length;
+    let words = node.docs.reduce((s, d) => s + (d.words || 0), 0);
+    for (const d of node.dirs) {
+      sortTree(d);
+      count += d.count;
+      words += d.words;
+    }
+    node.count = count;
+    node.words = words;
+  };
+  sortTree(treeRoot);
+  const tree = { dirs: treeRoot.dirs, docs: treeRoot.docs, count: treeRoot.count };
+
   const ordered = groups.flatMap(g => g.items.map(i => ({ path: i.path, label: i.label, title: i.title, words: i.words, mtime: i.mtime })));
   const mtimes = infos.map(i => i.mtime).filter(Boolean);
   const latest = mtimes.length ? Math.max(...mtimes) : 0;
@@ -1365,6 +1413,7 @@ function libBuildTree(lib) {
     indexPath: idxDoc ? idxDoc.path : '',
     indexLabel: idxDoc ? libHeading(idxText, '目录索引') : '',
     groups,
+    tree,
     ordered,
     truncated
   };

@@ -134,7 +134,7 @@
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/libraries` | 已挂载资料夹列表（含文档数、字数、分组目录、扁平阅读顺序、索引文件） |
+| GET | `/libraries` | 已挂载资料夹列表（含文档数、字数、索引分节 `groups`、文件夹层级树 `tree`、扁平阅读顺序 `ordered`、索引文件） |
 | POST | `/libraries` | 添加资料夹。body: `{ "path": "D:/notes/wiki", "name": "可选显示名", "desc": "可选简介" }`，路径不存在或重复会报错 |
 | PUT | `/libraries/:id` | 修改名称 / 简介 / 路径 |
 | DELETE | `/libraries/:id` | 只移除登记，不删除磁盘文件 |

@@ -2219,7 +2219,7 @@ a.dw-link-title:hover { color: var(--accent); }
 .lib-head-right { display: flex; gap: 8px; align-items: center; flex-shrink: 0; }
 .lib-toc-toggle { display: none; }
 
-.lib-reader { display: grid; grid-template-columns: 256px minmax(0, 1fr); gap: 16px; align-items: start; }
+.lib-reader { display: grid; grid-template-columns: 286px minmax(0, 1fr); gap: 16px; align-items: start; }
 .lib-toc {
   position: sticky; top: 14px;
   max-height: calc(100vh - 28px); max-height: calc(100dvh - 28px);
@@ -2229,6 +2229,26 @@ a.dw-link-title:hover { color: var(--accent); }
 .lib-toc-search input { height: 34px; font-size: 12.5px; padding: 0 11px; }
 .lib-toc-body { overflow-y: auto; margin-top: 10px; flex: 1; min-height: 0; padding-right: 2px; }
 .toc-group { font-size: 11px; letter-spacing: 0.08em; color: var(--ink-faint); padding: 12px 8px 5px; }
+/* 资料库：目录组织方式切换 + 文件夹层级树 */
+.toc-mode { margin: 10px 0 2px; }
+.toc-mode .seg-btn { height: 28px; font-size: 12px; }
+.toc-dir {
+  display: flex; align-items: center; gap: 6px; width: 100%;
+  border: none; background: transparent; color: var(--ink-sub);
+  text-align: left; padding: 5px 8px; border-radius: 8px;
+  font: inherit; font-size: 12.5px; font-weight: 500; line-height: 1.45; cursor: pointer;
+  transition: background 0.12s var(--ease), color 0.12s var(--ease);
+}
+.toc-dir:hover { background: var(--surface-subtle); color: var(--ink); }
+.toc-dir.has-active { color: var(--accent); }
+.toc-caret { width: 10px; flex-shrink: 0; font-size: 10px; line-height: 1; color: var(--ink-faint); transition: transform 0.12s var(--ease); }
+.toc-caret.open { transform: rotate(90deg); }
+.toc-dir-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.toc-dir-count { flex-shrink: 0; font-size: 10.5px; font-weight: 400; color: var(--ink-faint); font-variant-numeric: tabular-nums; }
+.toc-doc { font-size: 12.5px; }
+.toc-folder { max-width: 46%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.toc-snip-folder { font-size: 10.5px; line-height: 1.4; color: var(--ink-faint); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; }
+.lib-crumb-folder { max-width: 34%; }
 .toc-item {
   display: flex; align-items: center; gap: 8px; width: 100%;
   border: none; background: transparent; color: var(--ink-sub);
@@ -2301,7 +2321,7 @@ a.dw-link-title:hover { color: var(--accent); }
 }
 
 @media (max-width: 1080px) {
-  .lib-reader { grid-template-columns: 224px minmax(0, 1fr); }
+  .lib-reader { grid-template-columns: 248px minmax(0, 1fr); }
 }
 
 @media (max-width: 900px) {

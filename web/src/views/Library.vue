@@ -79,6 +79,12 @@
             <input v-model="tocQuery" placeholder="筛选目录 / 全文搜索…" aria-label="筛选目录或全文搜索" />
           </div>
 
+          <!-- 目录组织方式：索引分节 / 文件夹层级 -->
+          <div v-if="!tocQuery.trim() && hasIndexView" class="toc-mode seg">
+            <button class="seg-btn" :class="{ on: tocMode === 'index' }" @click="setTocMode('index')">索引</button>
+            <button class="seg-btn" :class="{ on: tocMode === 'folder' }" @click="setTocMode('folder')">文件夹</button>
+          </div>
+
           <!-- 正常目录 -->
           <nav v-if="!tocQuery.trim()" class="lib-toc-body">
             <button v-if="activeLib.indexPath" class="toc-item" :class="{ on: curDoc === activeLib.indexPath }"
@@ -86,14 +92,37 @@
               <span class="toc-item-label">{{ activeLib.indexLabel || '目录索引' }}</span>
               <span class="toc-item-meta">首页</span>
             </button>
-            <template v-for="g in activeLib.groups || []" :key="g.title">
-              <div class="toc-group">{{ g.title }}</div>
-              <button v-for="d in g.items" :key="d.path" class="toc-item"
-                :class="{ on: curDoc === d.path }" :title="d.path" @click="openDoc(d.path)">
-                <span class="toc-item-label">{{ d.label }}</span>
-                <span v-if="d.words" class="toc-item-meta">{{ fmtWords(d.words) }}</span>
-              </button>
+
+            <!-- 索引分节视图 -->
+            <template v-if="tocMode === 'index' && hasIndexView">
+              <template v-for="g in activeLib.groups || []" :key="g.title">
+                <div class="toc-group">{{ g.title }}</div>
+                <button v-for="d in g.items" :key="d.path" class="toc-item"
+                  :class="{ on: curDoc === d.path }" :title="d.path" @click="openDoc(d.path)">
+                  <span class="toc-item-label">{{ d.label }}</span>
+                  <span v-if="d.words" class="toc-item-meta">{{ fmtWords(d.words) }}</span>
+                </button>
+              </template>
             </template>
+
+            <!-- 文件夹层级视图 -->
+            <template v-else>
+              <template v-for="r in tocRows" :key="(r.type === 'dir' ? 'd:' : 'f:') + r.path">
+                <button v-if="r.type === 'dir'" class="toc-dir" :class="{ 'has-active': r.active }"
+                  :style="{ paddingLeft: (8 + r.depth * 12) + 'px' }" :title="r.path"
+                  :aria-expanded="!r.collapsed" @click="toggleDir(r.path)">
+                  <span class="toc-caret" :class="{ open: !r.collapsed }">▸</span>
+                  <span class="toc-dir-name">{{ r.name }}</span>
+                  <span class="toc-dir-count">{{ r.count }}</span>
+                </button>
+                <button v-else class="toc-item toc-doc" :class="{ on: curDoc === r.path }"
+                  :style="{ paddingLeft: (9 + r.depth * 12) + 'px' }" :title="r.path" @click="openDoc(r.path)">
+                  <span class="toc-item-label">{{ r.label }}</span>
+                  <span v-if="r.words" class="toc-item-meta">{{ fmtWords(r.words) }}</span>
+                </button>
+              </template>
+            </template>
+
             <div v-if="!activeLib.docCount" class="empty small">这个资料夹里没有 Markdown 文档</div>
           </nav>
 
@@ -104,7 +133,8 @@
               <button v-for="m in titleMatches" :key="m.path" class="toc-item" :class="{ on: curDoc === m.path }"
                 :title="m.path" @click="openDoc(m.path)">
                 <span class="toc-item-label">{{ m.label }}</span>
-                <span v-if="m.meta" class="toc-item-meta">{{ m.meta }}</span>
+                <span v-if="m.folder" class="toc-item-meta toc-folder" :title="m.folder">{{ m.folder }}</span>
+                <span v-else-if="m.meta" class="toc-item-meta">{{ m.meta }}</span>
               </button>
             </template>
             <div v-if="searching" class="toc-search-tip small muted">正在全文搜索…</div>
@@ -113,6 +143,7 @@
               <button v-for="m in fullShown" :key="m.path" class="toc-item toc-hit" :class="{ on: curDoc === m.path }"
                 @click="openDoc(m.path)">
                 <span class="toc-item-label">{{ m.title }} <em v-if="m.hits" class="hit-n">{{ m.hits }} 处</em></span>
+                <span v-if="folderOf(m.path)" class="toc-snip-folder">{{ folderOf(m.path) }}</span>
                 <span v-if="m.snippet" class="toc-snip">{{ m.snippet }}</span>
               </button>
             </template>
@@ -125,6 +156,10 @@
           <div class="lib-article-bar">
             <div class="lib-crumb">
               <span class="muted small">{{ activeLib.name }}</span>
+              <template v-if="curFolder">
+                <span class="crumb-sep">/</span>
+                <span class="lib-crumb-folder muted small" :title="curFolder">{{ curFolder }}</span>
+              </template>
               <span class="crumb-sep">/</span>
               <span class="lib-crumb-doc">{{ (curDocInfo && curDocInfo.label) || curDoc }}</span>
             </div>
@@ -213,6 +248,8 @@ const tocQuery = ref('');
 const fullMatches = ref([]);
 const searching = ref(false);
 const tocOpen = ref(false);
+const tocMode = ref('folder');
+const openDirs = ref(new Set());
 
 const toastMsg = ref('');
 let toastTimer = null;
@@ -230,6 +267,41 @@ const activeLib = computed(() => {
   return id ? libs.value.find(l => l.id === id) || null : null;
 });
 const curDoc = computed(() => String(route.query.doc || ''));
+
+function folderOf(p) {
+  const s = String(p || '');
+  const i = s.lastIndexOf('/');
+  return i > 0 ? s.slice(0, i) : '';
+}
+const curFolder = computed(() => {
+  if (!curDoc.value) return '';
+  if (activeLib.value && curDoc.value === activeLib.value.indexPath) return '';
+  return folderOf(curDoc.value);
+});
+const hasIndexView = computed(() => !!(activeLib.value && activeLib.value.indexPath));
+
+// 文件夹层级视图：按折叠状态压平成一维行，便于模板渲染
+const tocRows = computed(() => {
+  const l = activeLib.value;
+  if (!l || !l.tree) return [];
+  const expanded = openDirs.value;
+  const rows = [];
+  const walk = (node, depth) => {
+    for (const d of node.dirs || []) {
+      const collapsed = !expanded.has(d.path);
+      rows.push({
+        type: 'dir', path: d.path, name: d.name, count: d.count, depth, collapsed,
+        active: !!(curDoc.value && curDoc.value.indexOf(d.path + '/') === 0)
+      });
+      if (!collapsed) walk(d, depth + 1);
+    }
+    for (const f of node.docs || []) {
+      rows.push({ type: 'doc', path: f.path, label: f.label, words: f.words, depth });
+    }
+  };
+  walk(l.tree, 0);
+  return rows;
+});
 
 const docMap = computed(() => {
   const m = new Map();
@@ -259,9 +331,11 @@ const allTocItems = computed(() => {
   const l = activeLib.value;
   if (!l) return [];
   const items = [];
-  if (l.indexPath) items.push({ path: l.indexPath, label: l.indexLabel || '目录索引', meta: '首页' });
+  if (l.indexPath) items.push({ path: l.indexPath, label: l.indexLabel || '目录索引', meta: '首页', folder: '' });
   for (const g of l.groups || []) {
-    for (const it of g.items) items.push({ path: it.path, label: it.label, meta: it.words ? fmtWords(it.words) + ' 字' : '' });
+    for (const it of g.items) {
+      items.push({ path: it.path, label: it.label, meta: it.words ? fmtWords(it.words) + ' 字' : '', folder: folderOf(it.path) });
+    }
   }
   return items;
 });
@@ -274,6 +348,46 @@ const fullShown = computed(() => {
   const ids = new Set(titleMatches.value.map(i => i.path));
   return fullMatches.value.filter(m => !ids.has(m.path));
 });
+
+// 目录视图偏好与文件夹折叠
+function setTocMode(mode) {
+  tocMode.value = mode;
+  if (activeLib.value) {
+    try { localStorage.setItem('wb-lib-tocmode-' + activeLib.value.id, mode); } catch { /* 忽略 */ }
+  }
+}
+function toggleDir(path) {
+  const next = new Set(openDirs.value);
+  if (next.has(path)) next.delete(path); else next.add(path);
+  openDirs.value = next;
+}
+function expandToDoc(p) {
+  const parts = String(p || '').split('/');
+  parts.pop();
+  if (!parts.length) return;
+  const next = new Set(openDirs.value);
+  let changed = false;
+  let acc = '';
+  for (const seg of parts) {
+    acc = acc ? acc + '/' + seg : seg;
+    if (!next.has(acc)) { next.add(acc); changed = true; }
+  }
+  if (changed) openDirs.value = next;
+}
+watch(
+  () => [activeLib.value ? activeLib.value.id : 0, curDoc.value],
+  ([id, doc], old) => {
+    if (!id) return;
+    if (!old || old[0] !== id) {
+      const saved = localStorage.getItem('wb-lib-tocmode-' + id);
+      const lib = activeLib.value;
+      tocMode.value = (saved === 'index' || saved === 'folder') ? saved : (lib && lib.indexPath ? 'index' : 'folder');
+      openDirs.value = new Set();
+    }
+    if (doc) expandToDoc(doc);
+  },
+  { immediate: true }
+);
 
 // CommonMark 对紧贴中文标点/引号的 **粗体** 容易漏识别，这里把残留标记补成 <strong>（跳过代码块与行内代码）
 function fixStrayBold(html) {
