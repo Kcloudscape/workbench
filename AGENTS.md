@@ -12,7 +12,7 @@
 ## 二、你要做的事（工作流）
 
 1. **开始工作前**：确保当前项目已在工作台登记（不存在则自动创建），拿到 `project_id`。
-2. **工作过程中**：每完成一个功能点 / 修改 / 修复 / 优化，立即写入一条改动记录（带日期、类型、标题）。宁可多条小记录，不要攒成一条大记录。
+2. **工作过程中**：每完成一个功能点 / 修改 / 修复 / 优化，立即写入一条改动记录（带日期、类型、标题）。宁可多条小记录，不要攒成一条大记录。项目按模块划分时，记录里带上 `module_name`（或 `module_id`）与 `pages`（涉及页面），方便按模块回顾改过哪些页面与功能。
 3. **工作结束时**：更新项目状态与进度百分比。
 4. **用户要日报时**：先读取报告中心的模板，按模板要求的格式组装内容，提交为日报。无改动记录的日子照常生成，正文写明"当日无改动记录"。
 
@@ -22,15 +22,28 @@
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/projects` | 全部项目（含最新动态、记录数） |
+| GET | `/projects` | 全部项目（含最新动态、记录数、`modules`: `[{ id, name, log_count }]`） |
 | POST | `/projects/ensure` | 按名称注册，**不存在则创建**。body: `{ "name": "xx1项目", "description": "可选", "status": "建设中", "progress": 0 }` → 返回项目对象（含 id） |
 | PUT | `/projects/:id` | 更新。body 可含 `status`（建设中/修改中/已完成/暂停）、`progress`(0-100)、`description` |
+| DELETE | `/projects/:id` | 删除项目及其记录、里程碑、模块等关联数据 |
+
+### 项目模块
+
+规模较大的项目可拆成模块（如「登录认证」「用户管理」），改动记录可归属某个模块，项目抽屉的「模块」页签会汇总每个模块改过哪些页面、哪些功能。
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| POST | `/projects/:id/modules` | 新增模块。body: `{ "name": "用户管理", "sort": 0 }`，同项目内重名返回 409 |
+| PUT | `/modules/:id` | 重命名 / 调整排序。body: `{ "name": "…", "sort": 0 }` |
+| DELETE | `/modules/:id` | 删除模块（不会删除记录，仅把记录的 `module_id` 置空并返回 `{ ok, detached }`） |
+
+> 写入记录时也可以只传 `module_name`（不需要先建模块），服务端会按名称自动查找，不存在则自动创建，适合 agent 批量写入。
 
 ### 里程碑（项目节点）
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/projects/:id/workspace` | 一次取回项目工作台全部数据：`{ project, logs, todos, notes, milestones, links, reports, services }` |
+| GET | `/projects/:id/workspace` | 一次取回项目工作台全部数据：`{ project, logs, modules, todos, notes, milestones, links, reports, services }`（`logs` 带 `module_name`，`modules` 含 `log_count`） |
 | POST | `/milestones` | 新增里程碑。body: `{ "project_id": 1, "title": "完成登录模块" }` |
 | PUT | `/milestones/:id` | 更新/勾选。body: `{ "done": true }`（勾选时自动写入完成日期，并按完成比例同步项目 `progress`） |
 | DELETE | `/milestones/:id` | 删除里程碑 |
@@ -41,11 +54,15 @@
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| POST | `/logs` | 单条。body: `{ "project_id": 1, "log_date": "2026-12-17", "type": "功能建设", "title": "xx功能开发", "content": "细节（可选）" }` |
-| POST | `/logs/bulk` | 批量。body: `{ "logs": [ { "project_name": "xx1项目", "log_date": "...", "type": "...", "title": "...", "content": "..." }, ... ] }`，`project_name` 不存在会自动注册 |
-| GET | `/logs?project_id=1&start=2026-12-01&end=2026-12-17` | 查询记录 |
+| POST | `/logs` | 单条。body: `{ "project_id": 1, "log_date": "2026-12-17", "type": "功能建设", "title": "xx功能开发", "content": "细节（可选）", "module_id": 2, "pages": "用户列表, 用户编辑" }` |
+| POST | `/logs/bulk` | 批量。body: `{ "logs": [ { "project_name": "xx1项目", "log_date": "...", "type": "...", "title": "...", "content": "...", "module_name": "用户管理", "pages": "用户列表" }, ... ] }`，`project_name` / `module_name` 不存在会自动创建 |
+| GET | `/logs?project_id=1&module_id=2&start=2026-12-01&end=2026-12-17` | 查询记录（可按项目和模块过滤，返回含 `module_name`、`pages`、`log_date`） |
 
 `type` 取值：`功能建设` / `功能修改` / `缺陷修复` / `优化重构` / `其他`
+
+- 归属模块二选一：`module_id`（已有模块 id，优先校验归属）或 `module_name`（按名称查找或自动创建）；都不传则记录不归属模块。
+- `pages` 为「涉及页面」，可传字符串或数组，服务端按 `, ， 、` 拆分、去重、单条截断 40 字、最多保留 12 个，存为逗号分隔字符串。
+- `PUT /logs/:id` 同样支持修改 `module_id` 与 `pages`。
 
 ### 报告
 
@@ -104,6 +121,7 @@
 | POST | `/news/items` | **投稿一条资讯**（活动、报告、新闻均可）。body: `{ "title": "…", "url": "https://…", "category": "event", "source": "可选", "summary": "可选", "tags": "可选,逗号分隔", "published_at": "2026-12-24 10:00" }` |
 | PUT | `/news/items/:id` | 收藏 / 取消收藏：`{ "starred": true }` |
 | DELETE | `/news/items/:id` | 移除一条资讯 |
+| POST | `/news/clean` | 按时间段批量清理资讯（资讯页「清理」按钮背后就是它）。body: `{ "start": "2026-01-01", "end": "2026-06-30", "keep_starred": true, "dry_run": false }`：`start` / `end` 可只传一个或都省略（省略即不限），日期需为 `YYYY-MM-DD`，按 `COALESCE(published_at, fetched_at)` 的日期部分判断；`keep_starred` 为 `true` 时保留 `starred = 1` 的收藏资讯；`dry_run: true` 只返回预览不删除，返回 `{ preview, rangeTotal, matched, starredInRange, keepStarred, remaining }`，真实删除返回 `{ deleted, remaining, starredInRange, keptStarred }`；`start > end` 返回 400 |
 
 > 分类规则：源可指定默认分类；标题命中「峰会 / 大会 / 大赛 / 报名」等或摘要出现「开放报名 / 活动时间」等线索会自动归为 `event`；标题含「报告 / 融资 / 市场 / 财报」等归为 `industry`；其余为 `news`。除了 RSS，订阅源还支持**活动行检索页**（如 `https://www.huodongxing.com/search?qs=AI`），工作台会解析活动标题、时间、城市与主办方，只保留当天起 180 天内的活动，并在活动列表里按时间从近到远排列；活动类信息也可由 agent 收集后通过 `/news/items` 提交。
 
@@ -143,6 +161,14 @@
 
 > 结构约定：根目录放 `index.md`（或 `README.md` / `目录.md`）时，会按其中 `##/###` 分节与链接生成左侧目录和资料夹简介；未列入索引的文档归入「其它文档」。文档之间用相对链接（如 `[系统概述](系统概述.md)`）即可在阅读器内直接跳转。
 
+### 数据洞察与导出
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/insights?days=30` | 数据洞察统计（`days` 取 7~90，默认 30，实际按 7/30/90 三档使用）。返回 `{ days, range, total, prevTotal, daily, byProject, byType, byModule, unassigned, weekday, todosDone, checkin }`：`range` 为 `{ start, end, prevStart, prevEnd }`，`total` / `prevTotal` 为本期与上期记录数（环比），`daily` 按日期升序，`byType` 按固定顺序（功能建设 / 功能修改 / 缺陷修复 / 优化重构 / 其他），`byModule` 为 Top 8 模块，`unassigned` 为未归属模块的记录数，`weekday` 按周一→周日排列，`checkin.streak` 为连续打卡天数 |
+| GET | `/heatmap?days=365` | 热力图每日改动记录数 `{ days: [{ date, count }] }`（`days` 取 30~366） |
+| GET | `/export/logs.csv` | 导出全部改动记录 CSV（表头：日期, 项目, 模块, 类型, 标题, 内容, 涉及页面） |
+
 ### 模板占位符（服务端自动生成时使用）
 
 `{{date}}` 日期、`{{period}}` 周期、`{{count}}` 记录条数、`{{projectCount}}` 项目数、`{{sections}}` 按项目分组的记录、`{{projectsOverview}}` 全部项目状态一览。
@@ -162,10 +188,10 @@ curl -X POST http://localhost:5175/api/projects/ensure \
   -H "Content-Type: application/json" \
   -d '{"name":"xx1项目","description":"电商后台"}'
 
-# 2. 完成开发后写入记录
+# 2. 完成开发后写入记录（可按模块归属，并标注涉及页面）
 curl -X POST http://localhost:5175/api/logs \
   -H "Content-Type: application/json" \
-  -d '{"project_id":1,"type":"功能建设","title":"订单导出功能开发","content":"支持按日期范围导出 CSV"}'
+  -d '{"project_id":1,"type":"功能建设","title":"订单导出功能开发","content":"支持按日期范围导出 CSV","module_name":"订单管理","pages":"订单列表, 订单详情"}'
 
 # 3. 更新进度
 curl -X PUT http://localhost:5175/api/projects/1 \

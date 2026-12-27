@@ -40,6 +40,17 @@ CREATE TABLE IF NOT EXISTS project_logs (
   type TEXT DEFAULT '功能建设',
   title TEXT NOT NULL,
   content TEXT DEFAULT '',
+  module_id INTEGER,
+  pages TEXT DEFAULT '',
+  created_at TEXT DEFAULT (datetime('now','localtime'))
+);
+
+-- 项目模块：按模块归类改动记录（如 用户管理 / 订单中心 / 支付）
+CREATE TABLE IF NOT EXISTS project_modules (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  sort INTEGER DEFAULT 0,
   created_at TEXT DEFAULT (datetime('now','localtime'))
 );
 
@@ -204,6 +215,7 @@ CREATE INDEX IF NOT EXISTS idx_news_category ON news_items(category);
 CREATE INDEX IF NOT EXISTS idx_todos_done ON todos(done, due_date);
 CREATE INDEX IF NOT EXISTS idx_links_kind ON links(kind, project_id);
 CREATE INDEX IF NOT EXISTS idx_milestones_project ON milestones(project_id);
+CREATE INDEX IF NOT EXISTS idx_modules_project ON project_modules(project_id);
 `);
 
 // 旧库迁移：notes 补列；todos 补列；资讯补列；清理已下线模块的表
@@ -217,10 +229,13 @@ for (const sql of [
   "ALTER TABLE todos ADD COLUMN repeat TEXT DEFAULT ''",
   "ALTER TABLE news_items ADD COLUMN source_id INTEGER",
   "ALTER TABLE news_items ADD COLUMN tags TEXT DEFAULT ''",
-  "ALTER TABLE news_items ADD COLUMN starred INTEGER DEFAULT 0"
+  "ALTER TABLE news_items ADD COLUMN starred INTEGER DEFAULT 0",
+  "ALTER TABLE project_logs ADD COLUMN module_id INTEGER",
+  "ALTER TABLE project_logs ADD COLUMN pages TEXT DEFAULT ''"
 ]) {
   try { db.exec(sql); } catch (e) { /* 列已存在 */ }
 }
+try { db.exec('CREATE INDEX IF NOT EXISTS idx_logs_module ON project_logs(module_id)'); } catch (e) { /* 忽略 */ }
 try { db.exec("UPDATE news_items SET category = 'news' WHERE category IS NULL OR category NOT IN ('news','industry','event')"); } catch (e) { /* 忽略 */ }
 try { db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_news_url ON news_items(url)'); } catch (e) { /* 旧数据有重复链接时跳过 */ }
 try { db.exec('CREATE INDEX IF NOT EXISTS idx_news_source ON news_items(source_id)'); } catch (e) { /* 忽略 */ }

@@ -8,6 +8,7 @@
       <div class="news-head-acts">
         <button class="btn small" @click="openSourceAdd">+ 订阅源</button>
         <button class="btn small" @click="openSubmit">+ 投稿</button>
+        <button class="btn small" @click="openClean">清理</button>
         <button class="btn primary small" :disabled="refreshing" @click="refreshNow">
           {{ refreshing ? '抓取中…' : '立即刷新' }}
         </button>
@@ -213,13 +214,52 @@
         </div>
       </div>
     </Transition>
+
+    <!-- 按时间段清理资讯 -->
+    <Transition name="fade">
+      <div v-if="cleanModal" class="modal-mask" @click.self="closeClean">
+        <div class="modal pop news-clean-modal">
+          <h3>清理资讯</h3>
+          <p class="small muted" style="margin-bottom:12px;">按发布时间清理历史资讯，订阅源配置不受影响；清理后无法恢复。</p>
+          <div class="seg clean-presets">
+            <button v-for="p in cleanPresets" :key="p.key" type="button" class="seg-btn"
+              :class="{ on: cleanPreset === p.key }" @click="applyCleanPreset(p)">{{ p.label }}</button>
+          </div>
+          <div class="form-row" style="margin-bottom:12px;">
+            <div class="field" style="flex:1 1 140px;margin-bottom:0;">
+              <label>起始日期（留空不限）</label>
+              <DatePicker v-model="cleanForm.start" noMax placeholder="最早" />
+            </div>
+            <div class="field" style="flex:1 1 140px;margin-bottom:0;">
+              <label>结束日期（留空不限）</label>
+              <DatePicker v-model="cleanForm.end" noMax placeholder="最近" />
+            </div>
+          </div>
+          <label class="svc-check" style="margin-bottom:12px;"><input type="checkbox" v-model="cleanForm.keepStarred" /> 保留已收藏的资讯（★）</label>
+          <div class="clean-preview" :class="{ err: !!cleanPreview.error }">
+            <template v-if="cleanPreview.error">{{ cleanPreview.error }}</template>
+            <template v-else-if="cleanPreview.loading">正在统计范围内资讯…</template>
+            <template v-else>
+              该范围共 <b>{{ cleanPreview.rangeTotal }}</b> 条<template v-if="cleanPreview.starredInRange">，其中已收藏 {{ cleanPreview.starredInRange }} 条</template>；将清理 <b>{{ cleanPreview.matched }}</b> 条，清理后剩余 {{ cleanPreview.remaining }} 条
+            </template>
+          </div>
+          <div class="modal-foot" style="margin-top:16px;">
+            <button class="btn" :disabled="cleaning" @click="closeClean">取消</button>
+            <button class="btn danger" :disabled="cleaning || cleanPreview.loading || !!cleanPreview.error || !cleanPreview.matched" @click="doClean">
+              {{ cleaning ? '清理中…' : `清理 ${cleanPreview.matched || 0} 条` }}
+            </button>
+          </div>
+        </div>
+      </div>
+    </Transition>
   </div>
 </template>
 
 <script setup>
 import { ref, reactive, computed, watch, onMounted, onBeforeUnmount } from 'vue';
-import { api } from '../api';
+import { api, todayStr } from '../api';
 import SelectMenu from '../components/SelectMenu.vue';
+import DatePicker from '../components/DatePicker.vue';
 
 const CATS = [
   { key: 'news', label: '科技新闻' },
@@ -494,6 +534,99 @@ async function saveSubmit() {
   }
 }
 
+// ---- 按时间段清理 ----
+const cleanModal = ref(false);
+const cleaning = ref(false);
+const cleanForm = reactive({ start: '', end: '', keepStarred: true });
+const cleanPreview = reactive({ loading: false, error: '', matched: 0, starredInRange: 0, rangeTotal: 0, remaining: 0 });
+let cleanPreviewTimer = null;
+let cleanPreviewSeq = 0;
+
+const cleanPresets = computed(() => {
+  const t = todayStr();
+  return [
+    { key: '7', label: '近 7 天', start: todayStr(-6), end: t },
+    { key: '30', label: '近 30 天', start: todayStr(-29), end: t },
+    { key: '90', label: '近 90 天', start: todayStr(-89), end: t },
+    { key: 'before', label: '今天之前', start: '', end: todayStr(-1) },
+    { key: 'all', label: '全部', start: '', end: '' }
+  ];
+});
+const cleanPreset = computed(() => {
+  const hit = cleanPresets.value.find(p => p.start === cleanForm.start && p.end === cleanForm.end);
+  return hit ? hit.key : '';
+});
+
+function applyCleanPreset(p) {
+  cleanForm.start = p.start;
+  cleanForm.end = p.end;
+}
+
+async function fetchCleanPreview() {
+  const my = ++cleanPreviewSeq;
+  cleanPreview.loading = true;
+  cleanPreview.error = '';
+  try {
+    const r = await api.post('/api/news/clean', {
+      start: cleanForm.start,
+      end: cleanForm.end,
+      keep_starred: cleanForm.keepStarred,
+      dry_run: true
+    });
+    if (my !== cleanPreviewSeq) return;
+    cleanPreview.matched = r.matched || 0;
+    cleanPreview.starredInRange = r.starredInRange || 0;
+    cleanPreview.rangeTotal = r.rangeTotal || 0;
+    cleanPreview.remaining = r.remaining || 0;
+    cleanPreview.loading = false;
+  } catch (e) {
+    if (my !== cleanPreviewSeq) return;
+    cleanPreview.loading = false;
+    cleanPreview.error = e.message;
+    cleanPreview.matched = 0;
+  }
+}
+
+function openClean() {
+  cleanForm.start = '';
+  cleanForm.end = todayStr(-1);
+  cleanForm.keepStarred = true;
+  Object.assign(cleanPreview, { loading: true, error: '', matched: 0, starredInRange: 0, rangeTotal: 0, remaining: 0 });
+  cleanModal.value = true;
+  fetchCleanPreview();
+}
+
+function closeClean() {
+  if (cleaning.value) return;
+  cleanModal.value = false;
+}
+
+async function doClean() {
+  if (cleaning.value || !cleanPreview.matched) return;
+  if (!confirm(`确定清理 ${cleanPreview.matched} 条资讯？此操作不可恢复。`)) return;
+  cleaning.value = true;
+  try {
+    const r = await api.post('/api/news/clean', {
+      start: cleanForm.start,
+      end: cleanForm.end,
+      keep_starred: cleanForm.keepStarred
+    });
+    cleanModal.value = false;
+    showFlash(`已清理 ${r.deleted} 条资讯，剩余 ${r.remaining} 条`);
+    await Promise.all([loadSources(), load(true)]);
+  } catch (e) {
+    cleanPreview.error = e.message;
+  } finally {
+    cleaning.value = false;
+  }
+}
+
+watch(() => [cleanForm.start, cleanForm.end, cleanForm.keepStarred], () => {
+  if (!cleanModal.value) return;
+  clearTimeout(cleanPreviewTimer);
+  cleanPreviewTimer = setTimeout(fetchCleanPreview, 180);
+});
+
 onMounted(async () => {
   await Promise.all([loadSources(), load(true)]);
   // 首次打开且库里还没有资讯时，自动抓取一次
@@ -503,5 +636,6 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   clearTimeout(flashTimer);
   clearTimeout(searchTimer);
+  clearTimeout(cleanPreviewTimer);
 });
 </script>

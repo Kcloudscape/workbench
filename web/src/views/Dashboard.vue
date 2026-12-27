@@ -72,7 +72,7 @@
     <!-- 活跃热力图 -->
     <section class="card heat-card anim-rise" style="--d:3;" aria-label="活跃热力图">
       <div class="row-between" style="margin-bottom:12px;">
-        <div style="font-weight:500;font-size:14px;">活跃热力 <span class="small muted" style="margin-left:6px;">近一年 {{ heatTotal }} 条改动 · 活跃 {{ heatActiveDays }} 天</span></div>
+        <div style="font-weight:500;font-size:14px;">活跃热力 <span class="small muted" style="margin-left:6px;">近一年 {{ heatTotal }} 条改动 · 活跃 {{ heatActiveDays }} 天 · 点击格子查看当日记录</span></div>
         <div class="hm-legend small muted">少
           <span v-for="i in 5" :key="i" class="hm-cell" :class="'lv' + (i - 1)" style="width:11px;height:11px;border-radius:3px;display:inline-block;"></span>
         多</div>
@@ -83,7 +83,9 @@
             <span v-for="m in heatMonths" :key="m.col" class="hm-month" :style="{ gridColumn: m.col }">{{ m.label }}</span>
           </div>
           <div class="hm-grid">
-            <span v-for="c in heatCells" :key="c.key" class="hm-cell" :class="[c.future ? 'hf' : 'lv' + heatLevel(c.count)]" :title="c.label"></span>
+            <button v-for="c in heatCells" :key="c.key" type="button" class="hm-cell"
+              :class="[c.future ? 'hf' : 'lv' + heatLevel(c.count), { has: c.count > 0, sel: dayModal && dayModal.date === c.key }]"
+              :title="c.label" :aria-label="c.label" @click="openDayLogs(c)"></button>
           </div>
         </div>
       </div>
@@ -105,19 +107,27 @@
           <div style="font-weight:500;font-size:15px;">{{ p.name }}</div>
           <span class="tag" :class="statusClass(p.status)">{{ p.status }}</span>
         </div>
-        <div class="small muted" style="margin-bottom:10px;">{{ p.description || '暂无描述' }}</div>
+        <div class="small muted project-desc">{{ p.description || '暂无描述' }}</div>
         <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px;">
           <div class="progress-track" style="flex:1;"><div class="progress-fill" :style="{ width: p.progress + '%' }"></div></div>
           <span class="small muted" style="font-variant-numeric:tabular-nums;">{{ p.progress }}%</span>
         </div>
-        <div class="small muted">
-          {{ p.latest_log_date ? `${p.latest_log_date} · ${p.latest_log_title}` : '暂无改动记录' }}
-          <span style="float:right;">{{ p.log_count }} 条记录</span>
+        <div class="pc-latest small muted">
+          <span class="pc-latest-text">{{ p.latest_log_date ? `${p.latest_log_date} · ${p.latest_log_title}` : '暂无改动记录' }}</span>
+          <span class="pc-latest-count">{{ p.log_count }} 条记录</span>
         </div>
-        <div v-if="p.milestone_total || p.open_todos || staleDays(p) >= 7" class="pc-meta">
-          <span v-if="p.milestone_total" class="pc-chip">里程碑 {{ p.milestone_done }}/{{ p.milestone_total }}</span>
-          <span v-if="p.open_todos" class="pc-chip">待办 {{ p.open_todos }}</span>
-          <span v-if="p.latest_log_date && staleDays(p) >= 7" class="pc-chip stale">{{ staleDays(p) }} 天未更新</span>
+        <div class="pc-foot">
+          <div v-if="p.modules && p.modules.length" class="pc-mods">
+            <span v-for="m in p.modules.slice(0, 4)" :key="m.id" class="pc-mod" :title="`${m.name} · ${m.log_count} 条改动`">
+              {{ m.name }}<i v-if="m.log_count">{{ m.log_count }}</i>
+            </span>
+            <span v-if="p.modules.length > 4" class="pc-mod more">+{{ p.modules.length - 4 }}</span>
+          </div>
+          <div v-if="p.milestone_total || p.open_todos || staleDays(p) >= 7" class="pc-meta">
+            <span v-if="p.milestone_total" class="pc-chip">里程碑 {{ p.milestone_done }}/{{ p.milestone_total }}</span>
+            <span v-if="p.open_todos" class="pc-chip">待办 {{ p.open_todos }}</span>
+            <span v-if="p.latest_log_date && staleDays(p) >= 7" class="pc-chip stale">{{ staleDays(p) }} 天未更新</span>
+          </div>
         </div>
       </div>
     </div>
@@ -258,7 +268,7 @@
           </button>
         </nav>
 
-        <div class="dw-pane hide-sb">
+        <div ref="paneEl" class="dw-pane hide-sb">
           <!-- 时间线 -->
           <template v-if="drawerTab === 'timeline'">
             <section class="dw-form-sec">
@@ -274,9 +284,14 @@
                       style="font-size:12px;padding:5px 0;" @click="logForm.type = t">{{ t }}</button>
                   </div>
                 </div>
+                <div class="form-row" style="margin-bottom:8px;align-items:center;">
+                  <SelectMenu v-model="logForm.module_id" :options="moduleOptions" placeholder="归属模块（可选）" style="flex:0 1 156px;" />
+                  <input v-model="logForm.pages" placeholder="涉及页面（可选，逗号分隔，如 用户列表页, 编辑弹窗）" style="flex:1 1 220px;" />
+                </div>
                 <div class="field" style="margin-bottom:8px;"><input v-model="logForm.title" placeholder="做了什么，如：xx功能建设" @keyup.enter="saveLog" /></div>
                 <textarea v-model="logForm.content" rows="2" placeholder="补充细节（可选）" style="margin-bottom:10px;"></textarea>
-                <div style="display:flex;justify-content:flex-end;">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+                  <button class="linklike small" type="button" @click="drawerTab = 'modules'">{{ (ws && ws.modules && ws.modules.length) ? '管理模块' : '＋ 先建一个模块' }}</button>
                   <button class="btn primary small" @click="saveLog">添加记录</button>
                 </div>
               </div>
@@ -290,15 +305,78 @@
                   <div class="tl-body">
                     <div class="tl-item-head">
                       <span class="tl-title">{{ item.title }}</span>
+                      <button v-if="item.module_name" type="button" class="tl-module" title="查看该模块的页面与功能改动"
+                        @click="openModule(item.module_id)">{{ item.module_name }}</button>
                       <span class="tl-type" :class="typeClass(item.type)">{{ item.type }}</span>
                     </div>
                     <div class="small muted" v-if="item.content">{{ item.content }}</div>
+                    <div v-if="tagList(item.pages).length" class="tl-pages">
+                      <span v-for="p in tagList(item.pages)" :key="p" class="tl-page">{{ p }}</span>
+                    </div>
                   </div>
                   <button class="tl-del" @click="removeLog(item)">删除</button>
                 </div>
               </div>
             </div>
             <div v-if="!detailTimeline.length" class="empty" style="padding:20px 0;">该项目还没有改动记录</div>
+          </template>
+
+          <!-- 模块：按模块看改了哪些页面与功能 -->
+          <template v-else-if="drawerTab === 'modules'">
+            <div class="dw-addrow">
+              <input v-model="newModule" placeholder="添加模块，如：用户管理 / 订单中心，回车保存" @keyup.enter="addModule" />
+              <button class="btn small primary" @click="addModule">添加</button>
+            </div>
+            <p class="small muted" style="margin-bottom:12px;">按业务模块归类改动记录。展开模块查看它涉及哪些页面、改了哪些功能；删除模块不会删除记录，只会取消归属。</p>
+            <div v-if="moduleList.length" class="mod-list">
+              <div v-for="m in moduleList" :key="m.id" class="mod-card" :class="{ open: activeModuleId === m.id }">
+                <button class="mod-head" type="button" :aria-expanded="activeModuleId === m.id" @click="toggleModule(m.id)">
+                  <span class="mod-arrow">▸</span>
+                  <span class="mod-name">{{ m.name }}</span>
+                  <span class="mod-meta">{{ m.logs.length }} 条改动<span v-if="m.pages.length"> · {{ m.pages.length }} 个页面</span></span>
+                  <span v-if="m.latest" class="mod-date">{{ m.latest.slice(5) }}</span>
+                </button>
+                <div v-if="activeModuleId === m.id" class="mod-body">
+                  <div class="mod-stats">
+                    <div class="mod-stat"><b>{{ m.logs.length }}</b><span>改动记录</span></div>
+                    <div class="mod-stat"><b>{{ m.pages.length }}</b><span>涉及页面</span></div>
+                    <div class="mod-stat"><b>{{ m.recentCount }}</b><span>近 30 天</span></div>
+                  </div>
+                  <template v-if="m.pages.length">
+                    <div class="mod-sec-title">改动页面</div>
+                    <div class="mod-page-chips">
+                      <span v-for="p in m.pages" :key="p.name" class="mod-page-chip" :title="`${p.count} 条改动涉及该页面`">{{ p.name }}<i>{{ p.count }}</i></span>
+                    </div>
+                  </template>
+                  <div class="mod-sec-title">功能改动 <span class="small muted">按时间倒序</span></div>
+                  <div v-if="m.logs.length" class="mod-logs">
+                    <div v-for="l in m.logs" :key="l.id" class="mod-log">
+                      <div class="mod-log-head">
+                        <span class="mod-log-date">{{ (l.log_date || '').slice(5) }}</span>
+                        <span class="tl-type" :class="typeClass(l.type)">{{ l.type }}</span>
+                        <span class="mod-log-title">{{ l.title }}</span>
+                      </div>
+                      <div v-if="l.content" class="small muted">{{ l.content }}</div>
+                      <div v-if="tagList(l.pages).length" class="mod-log-pages">
+                        <span v-for="p in tagList(l.pages)" :key="p" class="tag-chip">{{ p }}</span>
+                      </div>
+                    </div>
+                  </div>
+                  <div v-else class="small muted">这个模块还没有改动记录</div>
+                  <div v-if="renamingModuleId === m.id" class="mod-rename">
+                    <input v-model="renameModuleName" placeholder="新的模块名称" @keyup.enter="saveModuleRename(m)" @keyup.esc="renamingModuleId = null" />
+                    <button class="btn small primary" @click="saveModuleRename(m)">保存</button>
+                    <button class="btn small" @click="renamingModuleId = null">取消</button>
+                  </div>
+                  <div class="mod-acts">
+                    <button class="btn tiny primary" @click="logForModule(m)">＋ 记一条改动</button>
+                    <button class="btn tiny" @click="startRenameModule(m)">重命名</button>
+                    <button class="btn tiny danger" @click="removeModule(m)">删除模块</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div v-else class="empty" style="padding:20px 0;">还没有模块。先添加模块，之后新增改动记录时就能选择归属，并按模块查看改动过的页面和功能</div>
           </template>
 
           <!-- 待办 -->
@@ -519,6 +597,49 @@
         </div>
       </div>
     </Transition>
+
+    <!-- 热力图点击：当日改动记录 -->
+    <Teleport to="body">
+      <Transition name="fade">
+        <div v-if="dayModal" class="modal-mask" @click.self="dayModal = null">
+          <div class="modal pop day-modal">
+            <div class="day-modal-head">
+              <div>
+                <h3 style="margin-bottom:2px;">{{ dayModal.date }} · 改动记录</h3>
+                <div class="small muted">
+                  共 {{ dayModal.count }} 条<template v-if="dayLogGroups.length"> · 涉及 {{ dayLogGroups.length }} 个项目</template>
+                </div>
+              </div>
+              <button class="icon-btn" @click="dayModal = null" aria-label="关闭">✕</button>
+            </div>
+            <div v-if="dayModal.loading" class="empty" style="padding:18px 0;">加载中…</div>
+            <div v-else-if="dayModal.error" class="empty" style="padding:18px 0;">{{ dayModal.error }}</div>
+            <div v-else-if="dayLogGroups.length" class="day-groups">
+              <div v-for="g in dayLogGroups" :key="g.project" class="day-group">
+                <button type="button" class="day-group-head" @click="openProjectFromDay(g)">
+                  <span class="day-group-name">{{ g.project }}</span>
+                  <span class="day-group-n">{{ g.items.length }} 条</span>
+                  <span class="day-group-go">打开项目 →</span>
+                </button>
+                <div v-for="l in g.items" :key="l.id" class="day-log">
+                  <div class="day-log-head">
+                    <span class="tl-dot" :class="typeClass(l.type)"></span>
+                    <span class="day-log-title">{{ l.title }}</span>
+                    <span class="tl-type" :class="typeClass(l.type)">{{ l.type }}</span>
+                  </div>
+                  <div v-if="l.module_name || tagList(l.pages).length" class="day-log-tags">
+                    <span v-if="l.module_name" class="tl-module static">{{ l.module_name }}</span>
+                    <span v-for="p in tagList(l.pages)" :key="p" class="tl-page">{{ p }}</span>
+                  </div>
+                  <div v-if="l.content" class="small muted day-log-content">{{ l.content }}</div>
+                </div>
+              </div>
+            </div>
+            <div v-else class="empty" style="padding:18px 0;">当日没有改动记录</div>
+          </div>
+        </div>
+      </Transition>
+    </Teleport>
   </div>
 </template>
 
@@ -543,9 +664,18 @@ const detailProject = ref(null);
 const ws = ref(null);
 const detailLogs = computed(() => ws.value?.logs || []);
 const formOpen = ref(false);
-const logForm = reactive({ log_date: todayStr(), type: '功能建设', title: '', content: '' });
+const logForm = reactive({ log_date: todayStr(), type: '功能建设', title: '', content: '', module_id: '', pages: '' });
 const heatmap = ref([]);
 const briefing = ref(null);
+const dayModal = ref(null);
+const paneEl = ref(null);
+
+// 项目模块
+const newModule = ref('');
+const activeModuleId = ref(null);
+const renamingModuleId = ref(null);
+const renameModuleName = ref('');
+const recentFrom = todayStr(-29);
 
 const recentLogs = ref([]);
 const activeTodos = ref([]);
@@ -815,6 +945,7 @@ const drawerTabs = computed(() => {
   if (!w) {
     return [
       { key: 'timeline', label: '时间线', count: detailProject.value?.log_count ?? null },
+      { key: 'modules', label: '模块', count: detailProject.value?.module_count ?? null },
       { key: 'todos', label: '待办', count: null },
       { key: 'milestones', label: '里程碑', count: null },
       { key: 'notes', label: '便签', count: null },
@@ -825,6 +956,7 @@ const drawerTabs = computed(() => {
   }
   return [
     { key: 'timeline', label: '时间线', count: w.logs.length },
+    { key: 'modules', label: '模块', count: (w.modules || []).length },
     { key: 'todos', label: '待办', count: w.todos.filter(t => !t.done).length },
     { key: 'milestones', label: '里程碑', count: w.milestones.length },
     { key: 'notes', label: '便签', count: w.notes.length },
@@ -833,6 +965,95 @@ const drawerTabs = computed(() => {
     { key: 'services', label: '运行', count: w.services ? w.services.length : 0 }
   ];
 });
+
+// ---------- 抽屉：模块视图 ----------
+const moduleOptions = computed(() => [
+  { value: '', label: '归属模块（可选）' },
+  ...((ws.value && ws.value.modules) || []).map(m => ({ value: String(m.id), label: m.name }))
+]);
+
+const moduleList = computed(() => {
+  const w = ws.value;
+  if (!w) return [];
+  const map = new Map();
+  for (const m of w.modules || []) map.set(m.id, { id: m.id, name: m.name, logs: [], pages: [], latest: '', recentCount: 0 });
+  for (const l of w.logs || []) {
+    if (!l.module_id || !map.has(l.module_id)) continue;
+    const d = map.get(l.module_id);
+    d.logs.push(l);
+    if (!d.latest) d.latest = l.log_date;
+    if (l.log_date >= recentFrom) d.recentCount++;
+  }
+  for (const d of map.values()) {
+    const pc = new Map();
+    for (const l of d.logs) {
+      for (const p of tagList(l.pages)) pc.set(p, (pc.get(p) || 0) + 1);
+    }
+    d.pages = [...pc.entries()]
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'zh-CN'))
+      .map(([name, count]) => ({ name, count }));
+  }
+  return [...map.values()];
+});
+
+function toggleModule(id) {
+  activeModuleId.value = activeModuleId.value === id ? null : id;
+}
+function scrollPaneTop() {
+  nextTick(() => { if (paneEl.value) paneEl.value.scrollTop = 0; });
+}
+function openModule(id) {
+  if (!id) return;
+  drawerTab.value = 'modules';
+  activeModuleId.value = id;
+  renamingModuleId.value = null;
+  scrollPaneTop();
+}
+function logForModule(m) {
+  drawerTab.value = 'timeline';
+  formOpen.value = true;
+  logForm.module_id = String(m.id);
+  scrollPaneTop();
+}
+async function addModule() {
+  const name = newModule.value.trim();
+  if (!name) return;
+  try {
+    const row = await api.post(`/api/projects/${detailProject.value.id}/modules`, { name });
+    newModule.value = '';
+    await reloadWorkspace();
+    activeModuleId.value = row.id;
+    scrollPaneTop();
+    await loadAll();
+  } catch (e) { alert(e.message); }
+}
+function startRenameModule(m) {
+  renamingModuleId.value = m.id;
+  renameModuleName.value = m.name;
+}
+async function saveModuleRename(m) {
+  const name = renameModuleName.value.trim();
+  if (!name) return alert('模块名称不能为空');
+  try {
+    await api.put(`/api/modules/${m.id}`, { name });
+    renamingModuleId.value = null;
+    await reloadWorkspace();
+    await loadAll();
+  } catch (e) { alert(e.message); }
+}
+async function removeModule(m) {
+  const tip = m.logs.length
+    ? `删除模块「${m.name}」？\n其中 ${m.logs.length} 条改动记录会保留，但不再归属模块。`
+    : `删除模块「${m.name}」？`;
+  if (!confirm(tip)) return;
+  try {
+    await api.del(`/api/modules/${m.id}`);
+    if (activeModuleId.value === m.id) activeModuleId.value = null;
+    if (logForm.module_id === String(m.id)) logForm.module_id = '';
+    await reloadWorkspace();
+    await loadAll();
+  } catch (e) { alert(e.message); }
+}
 
 const detailTimeline = computed(() => {
   const map = new Map();
@@ -897,6 +1118,35 @@ function heatLevel(c) {
   if (c <= 3) return 2;
   if (c <= 5) return 3;
   return 4;
+}
+
+// 点击热力图格子：查看当日改动记录
+const dayLogGroups = computed(() => {
+  const logs = dayModal.value?.logs || [];
+  const map = new Map();
+  for (const l of logs) {
+    if (!map.has(l.project_name)) map.set(l.project_name, []);
+    map.get(l.project_name).push(l);
+  }
+  return [...map.entries()].map(([project, items]) => ({ project, project_id: items[0].project_id, items }));
+});
+
+async function openDayLogs(c) {
+  if (!c || !c.count) return;
+  dayModal.value = { date: c.key, count: c.count, logs: [], loading: true, error: '' };
+  try {
+    const rows = await api.get(`/api/logs?start=${c.key}&end=${c.key}&limit=200`);
+    if (dayModal.value && dayModal.value.date === c.key) {
+      dayModal.value = { ...dayModal.value, logs: Array.isArray(rows) ? rows : [], loading: false };
+    }
+  } catch (e) {
+    if (dayModal.value) dayModal.value = { ...dayModal.value, loading: false, error: e.message };
+  }
+}
+function openProjectFromDay(g) {
+  const p = projects.value.find(x => x.id === g.project_id);
+  dayModal.value = null;
+  if (p) openDetail(p);
 }
 
 function statusClass(s) {
@@ -994,6 +1244,11 @@ async function openDetail(p) {
   newTodo.value = '';
   newMilestone.value = '';
   newNote.value = '';
+  newModule.value = '';
+  activeModuleId.value = null;
+  renamingModuleId.value = null;
+  logForm.module_id = '';
+  logForm.pages = '';
   wsLink.title = '';
   wsLink.url = '';
   await reloadWorkspace();
@@ -1040,11 +1295,22 @@ async function removeProject(p) {
 
 async function saveLog() {
   if (!logForm.title.trim()) return alert('请填写记录内容');
-  await api.post('/api/logs', { project_id: detailProject.value.id, ...logForm });
-  logForm.title = '';
-  logForm.content = '';
-  await reloadWorkspace();
-  await loadAll();
+  try {
+    await api.post('/api/logs', {
+      project_id: detailProject.value.id,
+      log_date: logForm.log_date,
+      type: logForm.type,
+      title: logForm.title,
+      content: logForm.content,
+      module_id: logForm.module_id ? Number(logForm.module_id) : null,
+      pages: logForm.pages
+    });
+    logForm.title = '';
+    logForm.content = '';
+    logForm.pages = '';
+    await reloadWorkspace();
+    await loadAll();
+  } catch (e) { alert(e.message); }
 }
 
 async function removeLog(item) {

@@ -39,6 +39,42 @@ function cleanRepeat(v) {
   return TODO_REPEATS.includes(s) ? s : '';
 }
 
+// 涉及页面：逗号/顿号分隔、去重、限长
+function cleanPages(v) {
+  if (!v) return '';
+  if (Array.isArray(v)) v = v.join(',');
+  const seen = new Set();
+  const out = [];
+  for (const s of String(v).split(/[,，、]/).map(x => x.trim()).filter(Boolean)) {
+    if (seen.has(s)) continue;
+    seen.add(s);
+    out.push(s.slice(0, 40));
+    if (out.length >= 12) break;
+  }
+  return out.join(',');
+}
+
+// 解析记录所属模块：module_id 优先；只知道 module_name 时按项目内名称查找，找不到则创建
+function resolveModule(projectId, moduleId, moduleName) {
+  const pid = Number(projectId);
+  if (!pid) return { id: null };
+  if (moduleId !== undefined && moduleId !== null && moduleId !== '') {
+    const m = db.prepare('SELECT id FROM project_modules WHERE id = ? AND project_id = ?').get(Number(moduleId), pid);
+    if (!m) return { error: '所选模块不在这个项目里' };
+    return { id: m.id };
+  }
+  const name = String(moduleName || '').trim().slice(0, 40);
+  if (!name) return { id: null };
+  let m = db.prepare('SELECT id FROM project_modules WHERE project_id = ? AND name = ?').get(pid, name);
+  if (!m) {
+    const max = db.prepare('SELECT MAX(sort) AS s FROM project_modules WHERE project_id = ?').get(pid).s;
+    const r = db.prepare('INSERT INTO project_modules (project_id, name, sort) VALUES (?, ?, ?)')
+      .run(pid, name, (max === null || max === undefined ? -1 : max) + 1);
+    m = { id: Number(r.lastInsertRowid) };
+  }
+  return { id: m.id };
+}
+
 // 链接规范化：补全协议并校验
 function normalizeUrl(input) {
   let s = String(input || '').trim();
@@ -122,11 +158,25 @@ api.get('/projects', (req, res) => {
       (SELECT title FROM project_logs pl WHERE pl.project_id = p.id ORDER BY pl.log_date DESC, pl.id DESC LIMIT 1) AS latest_log_title,
       (SELECT log_date FROM project_logs pl WHERE pl.project_id = p.id ORDER BY pl.log_date DESC, pl.id DESC LIMIT 1) AS latest_log_date,
       (SELECT COUNT(*) FROM project_logs pl WHERE pl.project_id = p.id) AS log_count,
+      (SELECT COUNT(*) FROM project_modules m WHERE m.project_id = p.id) AS module_count,
       (SELECT COUNT(*) FROM milestones m WHERE m.project_id = p.id) AS milestone_total,
       (SELECT COUNT(*) FROM milestones m WHERE m.project_id = p.id AND m.done = 1) AS milestone_done,
       (SELECT COUNT(*) FROM todos t WHERE t.project_id = p.id AND t.done = 0) AS open_todos
     FROM projects p ORDER BY p.sort, p.id
   `).all();
+  const mods = db.prepare(`
+    SELECT m.id, m.project_id, m.name,
+      (SELECT COUNT(*) FROM project_logs pl WHERE pl.module_id = m.id) AS log_count
+    FROM project_modules m ORDER BY m.sort, m.id
+  `).all();
+  const byProject = new Map();
+  for (const m of mods) {
+    if (!byProject.has(m.project_id)) byProject.set(m.project_id, []);
+    byProject.get(m.project_id).push({ id: m.id, name: m.name, log_count: m.log_count });
+  }
+  for (const p of projects) {
+    p.modules = (byProject.get(p.id) || []).sort((a, b) => b.log_count - a.log_count || a.id - b.id);
+  }
   res.json(projects);
 });
 
@@ -179,11 +229,49 @@ api.delete('/projects/:id', (req, res) => {
   res.json({ ok: true });
 });
 
+// ---------- 项目模块 ----------
+api.post('/projects/:id/modules', (req, res) => {
+  const p = db.prepare('SELECT id FROM projects WHERE id = ?').get(req.params.id);
+  if (!p) return res.status(404).json({ error: '项目不存在' });
+  const name = String((req.body || {}).name || '').trim().slice(0, 40);
+  if (!name) return res.status(400).json({ error: '请填写模块名称' });
+  const dup = db.prepare('SELECT id FROM project_modules WHERE project_id = ? AND name = ?').get(p.id, name);
+  if (dup) return res.status(409).json({ error: '这个项目里已经有同名模块了' });
+  const max = db.prepare('SELECT MAX(sort) AS s FROM project_modules WHERE project_id = ?').get(p.id).s;
+  const r = db.prepare('INSERT INTO project_modules (project_id, name, sort) VALUES (?, ?, ?)')
+    .run(p.id, name, (max === null || max === undefined ? -1 : max) + 1);
+  res.json({ ...db.prepare('SELECT * FROM project_modules WHERE id = ?').get(r.lastInsertRowid), log_count: 0 });
+});
+
+api.put('/modules/:id', (req, res) => {
+  const row = db.prepare('SELECT * FROM project_modules WHERE id = ?').get(req.params.id);
+  if (!row) return res.status(404).json({ error: '模块不存在' });
+  const name = String((req.body || {}).name ?? row.name).trim().slice(0, 40);
+  if (!name) return res.status(400).json({ error: '模块名称不能为空' });
+  const dup = db.prepare('SELECT id FROM project_modules WHERE project_id = ? AND name = ? AND id != ?').get(row.project_id, name, row.id);
+  if (dup) return res.status(409).json({ error: '这个项目里已经有同名模块了' });
+  db.prepare('UPDATE project_modules SET name = ? WHERE id = ?').run(name, row.id);
+  res.json(db.prepare('SELECT * FROM project_modules WHERE id = ?').get(row.id));
+});
+
+api.delete('/modules/:id', (req, res) => {
+  const row = db.prepare('SELECT id FROM project_modules WHERE id = ?').get(req.params.id);
+  if (!row) return res.status(404).json({ error: '模块不存在' });
+  const detached = db.prepare('UPDATE project_logs SET module_id = NULL WHERE module_id = ?').run(row.id).changes;
+  db.prepare('DELETE FROM project_modules WHERE id = ?').run(row.id);
+  res.json({ ok: true, detached: Number(detached) || 0 });
+});
+
 // ---------- 项目工作台（抽屉聚合） ----------
 api.get('/projects/:id/workspace', (req, res) => {
   const p = db.prepare('SELECT * FROM projects WHERE id = ?').get(req.params.id);
   if (!p) return res.status(404).json({ error: '项目不存在' });
-  const logs = db.prepare('SELECT * FROM project_logs WHERE project_id = ? ORDER BY log_date DESC, id DESC').all(p.id);
+  const modules = db.prepare('SELECT * FROM project_modules WHERE project_id = ? ORDER BY sort, id').all(p.id);
+  const logs = db.prepare(`
+    SELECT pl.*, m.name AS module_name FROM project_logs pl
+    LEFT JOIN project_modules m ON m.id = pl.module_id
+    WHERE pl.project_id = ? ORDER BY pl.log_date DESC, pl.id DESC
+  `).all(p.id);
   const todos = db.prepare(`
     SELECT t.*, p.name AS project_name FROM todos t LEFT JOIN projects p ON p.id = t.project_id
     WHERE t.project_id = ? ORDER BY t.done, t.due_date IS NULL, t.due_date, t.priority DESC, t.id DESC
@@ -213,7 +301,7 @@ api.get('/projects/:id/workspace', (req, res) => {
     FROM projects p WHERE p.id = ?
   `).get(p.id);
   const services = db.prepare('SELECT * FROM project_services WHERE project_id = ? ORDER BY sort, id').all(p.id);
-  res.json({ project, logs, todos, notes, milestones, links, reports, services });
+  res.json({ project, logs, modules, todos, notes, milestones, links, reports, services });
 });
 
 // ---------- 项目服务运行管理（前端 / 后端 / 微服务） ----------
@@ -418,10 +506,13 @@ api.delete('/milestones/:id', (req, res) => {
 
 // ---------- 改动记录 ----------
 api.get('/logs', (req, res) => {
-  const { project_id, start, end, limit = 500 } = req.query;
-  let sql = `SELECT pl.*, p.name AS project_name FROM project_logs pl JOIN projects p ON p.id = pl.project_id WHERE 1=1`;
+  const { project_id, module_id, start, end, limit = 500 } = req.query;
+  let sql = `SELECT pl.*, p.name AS project_name, m.name AS module_name
+    FROM project_logs pl JOIN projects p ON p.id = pl.project_id
+    LEFT JOIN project_modules m ON m.id = pl.module_id WHERE 1=1`;
   const args = [];
   if (project_id) { sql += ' AND pl.project_id = ?'; args.push(project_id); }
+  if (module_id) { sql += ' AND pl.module_id = ?'; args.push(module_id); }
   if (start) { sql += ' AND pl.log_date >= ?'; args.push(start); }
   if (end) { sql += ' AND pl.log_date <= ?'; args.push(end); }
   sql += ' ORDER BY pl.log_date DESC, pl.id DESC LIMIT ?';
@@ -430,16 +521,19 @@ api.get('/logs', (req, res) => {
 });
 
 api.post('/logs', (req, res) => {
-  const { project_id, log_date, type = '功能建设', title, content = '' } = req.body || {};
+  const { project_id, log_date, type = '功能建设', title, content = '', module_id, module_name, pages = '' } = req.body || {};
   if (!project_id) return res.status(400).json({ error: '缺少项目' });
   if (!title || !title.trim()) return res.status(400).json({ error: '记录标题不能为空' });
+  const mod = resolveModule(project_id, module_id, module_name);
+  if (mod.error) return res.status(400).json({ error: mod.error });
   const date = log_date || todayStr();
-  const r = db.prepare('INSERT INTO project_logs (project_id, log_date, type, title, content) VALUES (?, ?, ?, ?, ?)')
-    .run(project_id, date, type, title.trim(), content);
-  res.json(db.prepare('SELECT * FROM project_logs WHERE id = ?').get(r.lastInsertRowid));
+  const r = db.prepare('INSERT INTO project_logs (project_id, log_date, type, title, content, module_id, pages) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .run(project_id, date, type, title.trim(), content, mod.id, cleanPages(pages));
+  res.json(db.prepare(`SELECT pl.*, m.name AS module_name FROM project_logs pl
+    LEFT JOIN project_modules m ON m.id = pl.module_id WHERE pl.id = ?`).get(r.lastInsertRowid));
 });
 
-// 批量写入改动记录，支持 project_name 自动注册（agent 接入专用）
+// 批量写入改动记录，支持 project_name / module_name 自动注册（agent 接入专用）
 api.post('/logs/bulk', (req, res) => {
   const logs = (req.body || {}).logs;
   if (!Array.isArray(logs) || logs.length === 0) return res.status(400).json({ error: 'logs 数组不能为空' });
@@ -450,8 +544,10 @@ api.post('/logs/bulk', (req, res) => {
       let pid = l.project_id;
       if (!pid && l.project_name) pid = ensureProject(l.project_name).id;
       if (!pid || !l.title || !String(l.title).trim()) { results.push({ ok: false, error: '缺少项目或标题', input: l }); continue; }
-      const r = db.prepare('INSERT INTO project_logs (project_id, log_date, type, title, content) VALUES (?, ?, ?, ?, ?)')
-        .run(pid, l.log_date || todayStr(), l.type || '功能建设', String(l.title).trim(), l.content || '');
+      const mod = resolveModule(pid, l.module_id, l.module_name);
+      if (mod.error) { results.push({ ok: false, error: mod.error, input: l }); continue; }
+      const r = db.prepare('INSERT INTO project_logs (project_id, log_date, type, title, content, module_id, pages) VALUES (?, ?, ?, ?, ?, ?, ?)')
+        .run(pid, l.log_date || todayStr(), l.type || '功能建设', String(l.title).trim(), l.content || '', mod.id, cleanPages(l.pages));
       results.push({ ok: true, id: r.lastInsertRowid });
       inserted++;
     } catch (e) {
@@ -465,9 +561,17 @@ api.put('/logs/:id', (req, res) => {
   const row = db.prepare('SELECT * FROM project_logs WHERE id = ?').get(req.params.id);
   if (!row) return res.status(404).json({ error: '记录不存在' });
   const b = req.body || {};
-  db.prepare('UPDATE project_logs SET log_date = ?, type = ?, title = ?, content = ? WHERE id = ?')
-    .run(b.log_date ?? row.log_date, b.type ?? row.type, b.title ?? row.title, b.content ?? row.content, row.id);
-  res.json(db.prepare('SELECT * FROM project_logs WHERE id = ?').get(row.id));
+  let moduleId = row.module_id ?? null;
+  if (b.module_id !== undefined || b.module_name !== undefined) {
+    const mod = resolveModule(row.project_id, b.module_id, b.module_name);
+    if (mod.error) return res.status(400).json({ error: mod.error });
+    moduleId = mod.id;
+  }
+  const pages = b.pages !== undefined ? cleanPages(b.pages) : (row.pages || '');
+  db.prepare('UPDATE project_logs SET log_date = ?, type = ?, title = ?, content = ?, module_id = ?, pages = ? WHERE id = ?')
+    .run(b.log_date ?? row.log_date, b.type ?? row.type, b.title ?? row.title, b.content ?? row.content, moduleId, pages, row.id);
+  res.json(db.prepare(`SELECT pl.*, m.name AS module_name FROM project_logs pl
+    LEFT JOIN project_modules m ON m.id = pl.module_id WHERE pl.id = ?`).get(row.id));
 });
 
 api.delete('/logs/:id', (req, res) => {
@@ -890,6 +994,37 @@ api.post('/news/refresh', async (req, res) => {
   }
 });
 
+// 按发布时间清理某个时间段的资讯（可保留已收藏；支持 dry_run 仅预览数量）
+api.post('/news/clean', (req, res) => {
+  const b = req.body || {};
+  const dateRe = /^\d{4}-\d{2}-\d{2}$/;
+  const start = dateRe.test(String(b.start || '')) ? b.start : '';
+  const end = dateRe.test(String(b.end || '')) ? b.end : '';
+  if (start && end && start > end) return res.status(400).json({ error: '开始日期不能晚于结束日期' });
+  const keepStarred = !!b.keep_starred;
+  const conds = [];
+  const args = [];
+  if (start) { conds.push('date(COALESCE(published_at, fetched_at)) >= ?'); args.push(start); }
+  if (end) { conds.push('date(COALESCE(published_at, fetched_at)) <= ?'); args.push(end); }
+  const rangeWhere = conds.length ? 'WHERE ' + conds.join(' AND ') : '';
+  const totalAll = db.prepare('SELECT COUNT(*) AS c FROM news_items').get().c;
+  const rangeTotal = db.prepare(`SELECT COUNT(*) AS c FROM news_items ${rangeWhere}`).get(...args).c;
+  const starredInRange = db.prepare(`SELECT COUNT(*) AS c FROM news_items ${conds.length ? rangeWhere + ' AND' : 'WHERE'} starred = 1`).get(...args).c;
+  const matched = keepStarred ? rangeTotal - starredInRange : rangeTotal;
+  if (b.dry_run) {
+    return res.json({ preview: true, rangeTotal, matched, starredInRange, keepStarred, remaining: totalAll - matched });
+  }
+  let deleted = 0;
+  if (matched > 0) {
+    const delConds = conds.slice();
+    if (keepStarred) delConds.push('starred = 0');
+    const delWhere = delConds.length ? 'WHERE ' + delConds.join(' AND ') : '';
+    deleted = Number(db.prepare(`DELETE FROM news_items ${delWhere}`).run(...args).changes) || 0;
+  }
+  const remaining = db.prepare('SELECT COUNT(*) AS c FROM news_items').get().c;
+  res.json({ deleted, remaining, starredInRange, keptStarred: keepStarred ? starredInRange : 0 });
+});
+
 // 手动 / agent 投稿一条资讯（新闻、行业报告、活动均可）
 api.post('/news/items', (req, res) => {
   const b = req.body || {};
@@ -1019,16 +1154,48 @@ api.get('/briefing', (req, res) => {
 // ---------- 数据洞察 ----------
 api.get('/insights', (req, res) => {
   const days = Math.min(90, Math.max(7, Number(req.query.days) || 30));
-  const cond = `log_date >= date('now','localtime', '-${days - 1} days')`;
+  const range = db.prepare(`
+    SELECT date('now','localtime', ?) AS start,
+           date('now','localtime') AS end,
+           date('now','localtime', ?) AS prevStart,
+           date('now','localtime', ?) AS prevEnd
+  `).get(`-${days - 1} days`, `-${2 * days - 1} days`, `-${days} days`);
+  const cond = `log_date >= '${range.start}' AND log_date <= '${range.end}'`;
+  const prevCond = `log_date >= '${range.prevStart}' AND log_date <= '${range.prevEnd}'`;
+
   const daily = db.prepare(`SELECT log_date AS date, COUNT(*) AS count FROM project_logs WHERE ${cond} GROUP BY log_date ORDER BY log_date`).all();
-  const byProject = db.prepare(`SELECT p.name, COUNT(*) AS count FROM project_logs pl JOIN projects p ON p.id = pl.project_id WHERE ${cond} GROUP BY p.id ORDER BY count DESC`).all();
-  const byType = db.prepare(`SELECT type, COUNT(*) AS count FROM project_logs WHERE ${cond} GROUP BY type ORDER BY count DESC`).all();
-  const todosDone = db.prepare(`SELECT COUNT(*) AS c FROM todos WHERE done = 1 AND done_date >= date('now','localtime', '-${days - 1} days')`).get().c;
+  const total = daily.reduce((s, d) => s + d.count, 0);
+  const prevTotal = db.prepare(`SELECT COUNT(*) AS c FROM project_logs WHERE ${prevCond}`).get().c;
+  const byProject = db.prepare(`SELECT p.name, COUNT(*) AS count FROM project_logs pl JOIN projects p ON p.id = pl.project_id WHERE ${cond} GROUP BY p.id ORDER BY count DESC, p.name`).all();
+
+  const TYPE_ORDER = ['功能建设', '功能修改', '缺陷修复', '优化重构', '其他'];
+  const typeRows = db.prepare(`SELECT type, COUNT(*) AS count FROM project_logs WHERE ${cond} GROUP BY type ORDER BY count DESC`).all();
+  const typeMap = new Map(typeRows.map(r => [r.type, r.count]));
+  const byType = TYPE_ORDER.filter(t => typeMap.get(t)).map(t => ({ type: t, count: typeMap.get(t) }));
+  for (const r of typeRows) if (!TYPE_ORDER.includes(r.type)) byType.push({ type: r.type, count: r.count });
+
+  const byModule = db.prepare(`
+    SELECT m.name, COUNT(*) AS count FROM project_logs pl
+    JOIN project_modules m ON m.id = pl.module_id
+    WHERE ${cond} GROUP BY m.name ORDER BY count DESC, m.name LIMIT 8
+  `).all();
+  const unassigned = db.prepare(`SELECT COUNT(*) AS c FROM project_logs WHERE ${cond} AND module_id IS NULL`).get().c;
+
+  const wdMap = new Map(db.prepare(`SELECT CAST(strftime('%w', log_date) AS INTEGER) AS w, COUNT(*) AS count FROM project_logs WHERE ${cond} GROUP BY w`).all().map(r => [r.w, r.count]));
+  const weekday = ['一', '二', '三', '四', '五', '六', '日'].map((label, i) => ({ label: `周${label}`, count: wdMap.get((i + 1) % 7) || 0 }));
+
+  const todosDone = db.prepare(`SELECT COUNT(*) AS c FROM todos WHERE done = 1 AND done_date >= ? AND done_date <= ?`).get(range.start, range.end).c;
   res.json({
     days,
+    range,
+    total,
+    prevTotal,
     daily,
     byProject,
     byType,
+    byModule,
+    unassigned,
+    weekday,
     todosDone,
     checkin: { streak: checkinStreak(), total: db.prepare('SELECT COUNT(*) AS c FROM checkins').get().c }
   });
@@ -1063,9 +1230,12 @@ api.get('/backup', (req, res) => {
 });
 
 api.get('/export/logs.csv', (req, res) => {
-  const rows = db.prepare(`SELECT pl.log_date, p.name, pl.type, pl.title, pl.content FROM project_logs pl JOIN projects p ON p.id = pl.project_id ORDER BY pl.log_date, pl.id`).all();
+  const rows = db.prepare(`SELECT pl.log_date, p.name, m.name AS module_name, pl.type, pl.title, pl.content, pl.pages
+    FROM project_logs pl JOIN projects p ON p.id = pl.project_id
+    LEFT JOIN project_modules m ON m.id = pl.module_id
+    ORDER BY pl.log_date, pl.id`).all();
   const esc = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
-  const csv = '\ufeff日期,项目,类型,标题,内容\n' + rows.map(r => [r.log_date, r.name, r.type, r.title, r.content].map(esc).join(',')).join('\n');
+  const csv = '\ufeff日期,项目,模块,类型,标题,内容,涉及页面\n' + rows.map(r => [r.log_date, r.name, r.module_name || '', r.type, r.title, r.content, r.pages || ''].map(esc).join(',')).join('\n');
   res.set('Content-Type', 'text/csv; charset=utf-8');
   res.set('Content-Disposition', 'attachment; filename="project-logs.csv"');
   res.send(csv);
