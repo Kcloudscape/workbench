@@ -93,7 +93,7 @@
 ### 安装与启动
 
 ```bash
-git clone https://gitee.com/wisdom-clouds/workbench.git
+git clone https://github.com/Kcloudscape/workbench.git
 cd workbench
 
 npm install            # 后端依赖（只有 express）
@@ -102,6 +102,8 @@ npm run build:web      # 构建前端到 web/dist
 
 npm start              # 启动服务
 ```
+
+国内访问可改用 Gitee 镜像：`https://gitee.com/wisdom-clouds/workbench.git`。
 
 打开 <http://localhost:5175> 即可使用。
 
