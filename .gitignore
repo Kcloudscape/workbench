@@ -22,8 +22,5 @@ projects/*
 .DS_Store
 Thumbs.db
 
-# WorkBuddy 工作区数据（含私人信息，开源仓库不提交）
-.workbuddy/
-
 # 本地壁纸（个人素材不进仓库）
 wallpapers/

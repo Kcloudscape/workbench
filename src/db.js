@@ -1,6 +1,15 @@
 const path = require('path');
 const fs = require('fs');
-const { DatabaseSync } = require('node:sqlite');
+
+// node:sqlite 需要 Node.js 22.5+：版本过低时给出明确提示，而不是直接抛出模块找不到的堆栈
+let DatabaseSync;
+try {
+  ({ DatabaseSync } = require('node:sqlite'));
+} catch {
+  console.error(`[ERROR] 当前 Node.js 版本为 ${process.versions.node}，内置 node:sqlite 不可用。`);
+  console.error('        个人工作台需要 Node.js 22.5 或更高版本，请升级后重试（https://nodejs.org/）。');
+  process.exit(1);
+}
 
 // 数据库统一放在项目根目录 data/ 下（复制走就是备份）
 const DATA_DIR = path.join(__dirname, '..', 'data');

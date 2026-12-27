@@ -22,7 +22,6 @@ if defined NVM_HOME if not defined APP_NODE call :try_node "%NVM_HOME%\current\n
 
 if not defined APP_NODE for /d %%D in ("%APPDATA%\nvm\v*") do call :try_node "%%~fD\node.exe"
 if defined NVM_HOME if not defined APP_NODE for /d %%D in ("%NVM_HOME%\v*") do call :try_node "%%~fD\node.exe"
-if not defined APP_NODE for /d %%D in ("%USERPROFILE%\.workbuddy\binaries\node\versions\*") do call :try_node "%%~fD\node.exe"
 if not defined APP_NODE for /d %%D in ("%APPDATA%\fnm\node-versions\v*\installation") do call :try_node "%%~fD\node.exe"
 if not defined APP_NODE for /d %%D in ("%LOCALAPPDATA%\Volta\tools\image\node\*") do call :try_node "%%~fD\node.exe"
 

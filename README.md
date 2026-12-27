@@ -12,8 +12,6 @@
 
 ## 界面预览
 
-> 截图按文件名放在 [`docs/screenshots/`](docs/screenshots/) 下即可显示，清单见 [docs/screenshots/README.md](docs/screenshots/README.md)。
-
 **项目驾驶舱** — 英雄区、今日简报、活跃热力图、跨项目动态与快捷入口
 
 ![项目驾驶舱](docs/screenshots/01-dashboard.png)
@@ -171,7 +169,7 @@ workbench/
 ├─ projects/              # 项目工作区（实际项目内容不进 Git）
 │  ├─ AGENTS.md           # 指向上级接入说明
 │  └─ README.md
-├─ docs/screenshots/      # README 截图目录
+├─ docs/screenshots/      # 截图目录
 ├─ data/                  # 本地数据库 workbench.db（不进 Git）
 ├─ AGENTS.md              # 写给智能体的接入说明与完整 API 契约
 ├─ start-workbench.bat    # Windows 一键启动脚本
@@ -183,7 +181,6 @@ workbench/
 - 数据库、项目工作区内容、本地壁纸、编辑器工作区数据都已写入 `.gitignore`，**不会随仓库提交**。
 - 服务默认只监听 `127.0.0.1`；命令执行相关的服务管理接口强制校验来源为本机回环地址。
 - 「数据洞察 → 下载数据库备份」会导出一份完整的 SQLite 文件；「导出改动记录 CSV」适合拿去做二次分析。
-- 公开分享截图前，请确认画面里没有私人项目名、路径或联系方式（见 [`docs/screenshots/README.md`](docs/screenshots/README.md)）。
 
 ## 常见问题
 
@@ -194,18 +191,10 @@ workbench/
 先执行一次 `npm run build:web` 生成 `web/dist`，再 `npm start`。
 
 **资讯里某个订阅源一直失败？**
-部分站点会限制抓取或偶尔返回 5xx。在资讯页右侧订阅源列表点「停」即可暂停该源，也可以删除后换成别的 RSS / Atom 地址重新添加，不影响其它来源。旧版预置的雷峰网源因长期 502 已自动替换为虎嗅。
+部分站点会限制抓取或偶尔返回 5xx。在资讯页右侧订阅源列表点「停」即可暂停该源，也可以删除后换成别的 RSS / Atom 地址重新添加，不影响其它来源。
 
 **项目的服务运行有什么限制？**
 命令依赖系统 PATH 中的 `node` / `java` / `go` 等环境；运行日志与状态保存在内存里，工作台重启后会清空并停止所有子进程。适合本地开发时一键拉起几个前端 / 后端服务，不做容器编排与健康检查。
 
-**本地壁纸怎么放？能用视频壁纸吗？**
-把图片直接放进工作台根目录的 `wallpapers/` 即可；也可以把 Wallpaper Engine 创意工坊的壁纸文件夹（如 `431960/<壁纸ID>/`，里面通常有 `project.json`、视频文件和 `preview.jpg`）整个复制到 `wallpapers/` 下，刷新后在「外观 → 本地壁纸」里选择。视频类壁纸（`"type": "video"`）会自动静音循环播放，封面用 `preview.jpg`；场景类（scene / pkg）浏览器无法渲染，会退化成静态预览图。`wallpapers/` 整个目录已在 `.gitignore` 中，不会随仓库提交。
-
 **端口 5175 被占用？**
 设置环境变量后重启即可：`set PORT=5180 && npm start`（PowerShell 用 `$env:PORT=5180; npm start`）。
-
-## 参与与反馈
-
-- 接入方式、接口契约有调整时，请同步更新 [`AGENTS.md`](AGENTS.md)。
-- 欢迎提 Issue 或 Pull Request：<https://gitee.com/wisdom-clouds/workbench>
