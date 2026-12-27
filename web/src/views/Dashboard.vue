@@ -262,7 +262,7 @@
         </section>
 
         <!-- 分页签 -->
-        <nav class="dw-tabs" aria-label="项目工作台视图">
+        <nav class="dw-tabs" aria-label="项目工作台视图" @wheel="onTabsWheel">
           <button v-for="t in drawerTabs" :key="t.key" class="dw-tab" :class="{ on: drawerTab === t.key }" @click="drawerTab = t.key">
             {{ t.label }}<span v-if="t.count !== null" class="dw-tab-count">{{ t.count }}</span>
           </button>
@@ -998,6 +998,15 @@ const moduleList = computed(() => {
 
 function toggleModule(id) {
   activeModuleId.value = activeModuleId.value === id ? null : id;
+}
+// 页签条横向溢出时（窗口较窄），滚轮竖向滚动转成横向滚动
+function onTabsWheel(e) {
+  const el = e.currentTarget;
+  if (!el || el.scrollWidth <= el.clientWidth) return;
+  if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+    el.scrollLeft += e.deltaY;
+    e.preventDefault();
+  }
 }
 function scrollPaneTop() {
   nextTick(() => { if (paneEl.value) paneEl.value.scrollTop = 0; });

@@ -1730,7 +1730,7 @@ th { color: var(--ink-faint); font-weight: 500; }
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 11px 10px 9px;
+  padding: 11px 7px 9px;
   border: none;
   border-bottom: 2px solid transparent;
   background: transparent;
