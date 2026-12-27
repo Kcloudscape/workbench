@@ -1269,6 +1269,59 @@ api.get('/stats/overview', (req, res) => {
 // ---------- 壁纸 ----------
 const WALLPAPER_DIR = path.join(__dirname, 'wallpapers');
 if (!fs.existsSync(WALLPAPER_DIR)) fs.mkdirSync(WALLPAPER_DIR, { recursive: true });
+const WP_IMG_RE = /\.(jpe?g|png|webp|bmp)$/i;
+const WP_VID_RE = /\.(mp4|webm|m4v|mov)$/i;
+const WP_MIME = {
+  '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.bmp': 'image/bmp',
+  '.mp4': 'video/mp4', '.webm': 'video/webm', '.m4v': 'video/x-m4v', '.mov': 'video/quicktime'
+};
+
+// 解析 wallpapers/ 下的一个壁纸文件夹：支持 Wallpaper Engine 导出的文件夹（project.json + 视频/预览图）与普通图片文件夹
+function wpReadPack(dir, folder) {
+  let meta = {};
+  try {
+    meta = JSON.parse(fs.readFileSync(path.join(dir, 'project.json'), 'utf8')) || {};
+  } catch { /* 没有 project.json 就按普通文件夹处理 */ }
+  let entries = [];
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true }).filter(d => d.isFile()).map(d => d.name);
+  } catch { return null; }
+  const imgs = entries.filter(f => WP_IMG_RE.test(f));
+  const vids = entries.filter(f => WP_VID_RE.test(f));
+  const sizeOf = f => { try { return fs.statSync(path.join(dir, f)).size; } catch { return 0; } };
+  const biggest = list => list.slice().sort((a, b) => sizeOf(b) - sizeOf(a));
+  // project.json 里指定的文件名优先，否则取体积最大的（视频取最大的 mp4/webm，封面优先 preview.*）
+  const video = vids.length ? (vids.includes(meta.file) ? meta.file : biggest(vids)[0]) : '';
+  let cover = '';
+  if (imgs.length) {
+    if (imgs.includes(meta.preview)) cover = meta.preview;
+    else cover = imgs.find(f => /^preview\./i.test(f)) || biggest(imgs)[0];
+  }
+  if (!video && !cover) return null;
+  const title = String(meta.title || folder).trim() || folder;
+  return {
+    id: folder,
+    title,
+    kind: video ? 'video' : 'image',
+    video,
+    cover,
+    engine: String(meta.type || ''),
+    desc: String(meta.description || '').replace(/\s+/g, ' ').trim().slice(0, 120)
+  };
+}
+
+function wpListPacks() {
+  const packs = [];
+  let dirs = [];
+  try {
+    dirs = fs.readdirSync(WALLPAPER_DIR, { withFileTypes: true }).filter(d => d.isDirectory() && !d.name.startsWith('.'));
+  } catch { return packs; }
+  for (const d of dirs) {
+    const pack = wpReadPack(path.join(WALLPAPER_DIR, d.name), d.name);
+    if (pack) packs.push(pack);
+  }
+  return packs.sort((a, b) => a.title.localeCompare(b.title, 'zh-Hans-CN'));
+}
 
 let bingCache = { fetchedAt: 0, images: [] };
 async function getBingImages() {
@@ -1284,10 +1337,12 @@ async function getBingImages() {
 }
 
 api.get('/wallpapers', async (req, res) => {
-  const local = fs.readdirSync(WALLPAPER_DIR).filter(f => /\.(jpe?g|png|webp|bmp)$/i.test(f));
+  const local = fs.readdirSync(WALLPAPER_DIR).filter(f => WP_IMG_RE.test(f));
+  const packs = wpListPacks();
   const images = await getBingImages();
   res.json({
     local,
+    packs,
     bing: images.map((img, i) => ({
       idx: String(i),
       title: img.copyright || img.startdate || `必应壁纸 ${i + 1}`,
@@ -1301,10 +1356,24 @@ api.get('/wallpapers/local/:name', (req, res) => {
   const file = path.join(WALLPAPER_DIR, name);
   if (!fs.existsSync(file)) return res.status(404).end();
   const ext = path.extname(name).toLowerCase();
-  const types = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.bmp': 'image/bmp' };
-  res.set('Content-Type', types[ext] || 'application/octet-stream');
+  res.set('Content-Type', WP_MIME[ext] || 'application/octet-stream');
   res.set('Cache-Control', 'max-age=3600');
   fs.createReadStream(file).pipe(res);
+});
+
+// 壁纸包内的文件（封面图 / 视频）：支持 Range 请求，浏览器可直接循环播放与拖动
+api.get('/wallpapers/pack/:pack/:file', (req, res) => {
+  const pack = path.basename(String(req.params.pack || ''));
+  const root = path.join(WALLPAPER_DIR, pack);
+  if (!pack || !fs.existsSync(root) || !fs.statSync(root).isDirectory()) return res.status(404).end();
+  const file = path.basename(String(req.params.file || ''));
+  const full = path.join(root, file);
+  if (!file || !fs.existsSync(full) || !fs.statSync(full).isFile()) return res.status(404).end();
+  const ext = path.extname(file).toLowerCase();
+  if (!WP_IMG_RE.test(file) && !WP_VID_RE.test(file)) return res.status(403).end();
+  res.type(WP_MIME[ext] || 'application/octet-stream');
+  res.set('Cache-Control', 'max-age=3600');
+  res.sendFile(full);
 });
 
 api.get('/wallpapers/bing/:idx', async (req, res) => {
