@@ -2295,7 +2295,24 @@ a.dw-link-title:hover { color: var(--accent); }
 .lib-md pre { margin: 12px 0; padding: 12px 14px; border-radius: 10px; background: var(--surface-inset); border: 1px solid var(--hairline); overflow-x: auto; }
 .lib-md pre code { border: none; background: transparent; padding: 0; font-size: 12.5px; line-height: 1.65; }
 .lib-md hr { margin: 22px 0; }
-.lib-md img { max-width: 100%; border-radius: 8px; }
+.lib-md img { max-width: 100%; height: auto; border-radius: 8px; cursor: zoom-in; vertical-align: middle; }
+.lib-md p > img:only-child { display: block; margin: 14px auto; border: 1px solid var(--hairline); }
+.lib-img-missing {
+  display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; margin: 4px 0;
+  border: 1px dashed var(--hairline-strong); border-radius: 8px; background: var(--surface-inset);
+  color: var(--ink-sub); font-size: 12px;
+}
+.lib-lightbox {
+  position: fixed; inset: 0; z-index: 200; display: flex; align-items: center; justify-content: center;
+  padding: 32px; background: rgba(6, 9, 14, 0.78); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px);
+  cursor: zoom-out;
+}
+.lib-lightbox img { max-width: 96vw; max-height: 92vh; border-radius: 10px; box-shadow: var(--shadow-2); background: #fff; }
+.lib-lightbox-close {
+  position: absolute; top: 18px; right: 22px; width: 36px; height: 36px; border-radius: 50%;
+  border: 1px solid var(--hairline-strong); background: var(--surface-raised); color: var(--ink);
+  font-size: 20px; line-height: 1; cursor: pointer;
+}
 
 .lib-pager { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 32px; padding-top: 18px; border-top: 1px solid var(--hairline); }
 .lib-pager-btn {

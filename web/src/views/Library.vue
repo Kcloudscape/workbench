@@ -176,7 +176,7 @@
               @click="openDoc(activeLib.indexPath || activeLib.ordered[0].path)">打开其它文档</button>
           </div>
           <template v-else-if="docData">
-            <div class="report-md lib-md" v-html="rendered" @click="onArticleClick"></div>
+            <div class="report-md lib-md" v-html="rendered" @click="onArticleClick" @error.capture="onImgError"></div>
             <div v-if="prevDoc || nextDoc" class="lib-pager">
               <button v-if="prevDoc" class="lib-pager-btn" @click="openDoc(prevDoc.path)">
                 <span class="small muted">← 上一篇</span>
@@ -218,6 +218,14 @@
       </div>
     </div>
 
+    <!-- 图片大图预览 -->
+    <Teleport to="body">
+      <div v-if="lightbox" class="lib-lightbox" @click="lightbox = ''">
+        <img :src="lightbox" alt="" @click.stop />
+        <button class="lib-lightbox-close" title="关闭" @click.stop="lightbox = ''">×</button>
+      </div>
+    </Teleport>
+
     <!-- 轻提示 -->
     <Transition name="fade">
       <div v-if="toastMsg" class="lib-toast">{{ toastMsg }}</div>
@@ -252,6 +260,8 @@ const tocMode = ref('folder');
 const openDirs = ref(new Set());
 
 const toastMsg = ref('');
+const lightbox = ref('');
+const LIB_MEDIA_RE = /\.(png|jpe?g|gif|webp|bmp|svg|ico|avif)$/i;
 let toastTimer = null;
 let searchSeq = 0;
 let searchTimer = null;
@@ -404,8 +414,65 @@ function fixStrayBold(html) {
 const rendered = computed(() => {
   const raw = (docData.value && docData.value.content) || '';
   if (!raw) return '';
-  return fixStrayBold(DOMPurify.sanitize(marked.parse(raw, { gfm: true, async: false })));
+  const html = fixStrayBold(DOMPurify.sanitize(marked.parse(raw, { gfm: true, async: false })));
+  const lib = activeLib.value;
+  if (!lib) return html;
+  return rewriteDocImages(html, (docData.value && docData.value.path) || curDoc.value, lib.id);
 });
+
+function libMediaUrl(libId, rel) {
+  return `/api/libraries/${libId}/media?path=${encodeURIComponent(rel)}`;
+}
+
+// 把 Markdown 里的图片地址解析为相对当前文档的路径；外部图片 / data URI 返回 null（保持原样），越界或非法协议返回 ''
+function resolveDocImage(src, docPath) {
+  const s = String(src || '').trim();
+  if (!s) return null;
+  if (/^(https?:)?\/\//i.test(s) || /^(data|blob):/i.test(s)) return null;
+  if (/^[a-z][a-z0-9+.-]*:/i.test(s)) return '';
+  let clean = s.split('#')[0].split('?')[0];
+  try { clean = decodeURIComponent(clean); } catch { /* 保留原值 */ }
+  const cur = docPath || '';
+  const baseDir = cur.includes('/') ? cur.slice(0, cur.lastIndexOf('/')) : '';
+  let relPath = clean.replace(/\\/g, '/');
+  if (relPath.startsWith('/')) relPath = relPath.slice(1);
+  else if (baseDir) relPath = baseDir + '/' + relPath;
+  return normRel(relPath) || '';
+}
+
+// 正文里的相对路径图片浏览器访问不到，改写为后端 /libraries/:id/media 地址
+function rewriteDocImages(html, docPath, libId) {
+  if (!html) return '';
+  const box = document.createElement('div');
+  box.innerHTML = html;
+  box.querySelectorAll('img').forEach(img => {
+    const raw = (img.getAttribute('src') || '').trim();
+    const rel = resolveDocImage(raw, docPath);
+    if (rel === null) {
+      if (/^https?:\/\//i.test(raw)) {
+        img.setAttribute('loading', 'lazy');
+        img.setAttribute('referrerpolicy', 'no-referrer');
+      }
+      return;
+    }
+    if (!rel) { img.removeAttribute('src'); return; }
+    img.setAttribute('src', libMediaUrl(libId, rel));
+    img.setAttribute('data-lib-path', rel);
+    img.setAttribute('loading', 'lazy');
+    img.setAttribute('decoding', 'async');
+  });
+  return box.innerHTML;
+}
+
+function onImgError(e) {
+  const img = e.target;
+  if (!img || img.tagName !== 'IMG' || !img.hasAttribute('data-lib-path') || img.dataset.broken === '1') return;
+  img.dataset.broken = '1';
+  const tip = document.createElement('span');
+  tip.className = 'lib-img-missing';
+  tip.textContent = '图片无法显示：' + (img.getAttribute('alt') || img.dataset.libPath);
+  img.replaceWith(tip);
+}
 
 function fmtWords(n) {
   n = Number(n) || 0;
@@ -460,6 +527,7 @@ async function loadDoc(rel, lib) {
   const target = lib || activeLib.value;
   if (!target || !rel) return;
   const seq = ++docSeq;
+  lightbox.value = '';
   docLoading.value = true;
   docError.value = '';
   try {
@@ -584,8 +652,13 @@ async function refreshLib() {
   showToast('已刷新');
 }
 
-// 正文链接拦截：夹内 .md 直接切换；外部链接新窗口打开；夹外链接给提示
+// 正文链接拦截：夹内 .md 直接切换；图片点开大图；外部链接新窗口打开；夹外链接给提示
 function onArticleClick(e) {
+  const img = e.target && e.target.closest ? e.target.closest('img') : null;
+  if (img && !img.dataset.broken) {
+    const src = img.getAttribute('src') || '';
+    if (src) { e.preventDefault(); lightbox.value = src; return; }
+  }
   const a = e.target && e.target.closest ? e.target.closest('a') : null;
   if (!a) return;
   const href = (a.getAttribute('href') || '').trim();
@@ -601,6 +674,11 @@ function onArticleClick(e) {
   let target = rawTarget;
   try { target = decodeURIComponent(rawTarget); } catch { /* 保留原值 */ }
   if (!/\.(md|markdown|txt)$/i.test(target)) {
+    const mediaRel = resolveDocImage(rawTarget, curDoc.value || '');
+    if (mediaRel && LIB_MEDIA_RE.test(mediaRel)) {
+      lightbox.value = libMediaUrl(activeLib.value.id, mediaRel);
+      return;
+    }
     showToast('不是资料夹内的文档链接：' + target);
     return;
   }
@@ -667,7 +745,12 @@ async function removeLib(lib) {
   }
 }
 
+function onKeydown(e) {
+  if (e.key === 'Escape' && lightbox.value) lightbox.value = '';
+}
+
 onMounted(async () => {
+  window.addEventListener('keydown', onKeydown);
   await loadLibs();
   libsLoading.value = false;
   ready.value = true;
@@ -675,6 +758,7 @@ onMounted(async () => {
 });
 
 onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onKeydown);
   clearTimeout(toastTimer);
   clearTimeout(searchTimer);
 });

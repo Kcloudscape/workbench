@@ -1397,6 +1397,13 @@ api.get('/wallpapers/bing/:idx', async (req, res) => {
 // （只读取文件，不修改/删除；文件夹路径仅保存在本地数据库）
 // ============================================================
 const LIB_TEXT_EXT = new Set(['.md', '.markdown', '.txt']);
+// 文档里引用的图片资源（本地相对路径），通过 /libraries/:id/media 代理给前端展示
+const LIB_MEDIA_EXT = new Map([
+  ['.png', 'image/png'], ['.jpg', 'image/jpeg'], ['.jpeg', 'image/jpeg'], ['.gif', 'image/gif'],
+  ['.webp', 'image/webp'], ['.bmp', 'image/bmp'], ['.svg', 'image/svg+xml'], ['.ico', 'image/x-icon'],
+  ['.avif', 'image/avif']
+]);
+const LIB_MAX_MEDIA_SIZE = 20 * 1024 * 1024;
 const LIB_SKIP_DIR = new Set(['node_modules', '.git', '.svn', '.hg', '.obsidian', '.trash', '.idea', '.vscode']);
 const LIB_INDEX_NAMES = ['index.md', 'README.md', 'readme.md', '目录.md', '首页.md'];
 const LIB_MAX_DOCS = 3000;
@@ -1751,6 +1758,28 @@ api.get('/libraries/:id/doc', (req, res) => {
     size: st.size,
     mtime: st.mtimeMs
   });
+});
+
+// 资料夹内的图片资源：Markdown 里的相对路径图片由前端改写后走这里读取
+api.get('/libraries/:id/media', (req, res) => {
+  const lib = libById(req.params.id);
+  if (!lib) return res.status(404).json({ error: '资料夹不存在' });
+  const root = path.resolve(lib.path);
+  const rawRel = String(req.query.path || '');
+  if (!rawRel.trim()) return res.status(400).json({ error: '缺少资源路径' });
+  const rel = libNormRel(rawRel);
+  if (!rel) return res.status(403).json({ error: '路径超出当前资料夹范围' });
+  const abs = libSafeJoin(root, rel);
+  if (!abs) return res.status(403).json({ error: '路径超出当前资料夹范围' });
+  const mime = LIB_MEDIA_EXT.get(path.extname(abs).toLowerCase());
+  if (!mime) return res.status(400).json({ error: '只支持图片资源（PNG / JPG / GIF / WEBP / BMP / SVG / ICO / AVIF）' });
+  let st;
+  try { st = fs.statSync(abs); } catch { return res.status(404).json({ error: '图片不存在，可能已被移动或删除' }); }
+  if (!st.isFile()) return res.status(404).json({ error: '图片不存在' });
+  if (st.size > LIB_MAX_MEDIA_SIZE) return res.status(413).json({ error: '图片过大（超过 20MB），无法在工作台内显示' });
+  res.setHeader('Content-Type', mime);
+  res.setHeader('Cache-Control', 'private, max-age=3600');
+  res.sendFile(abs, err => { if (err && !res.headersSent) res.status(500).end(); });
 });
 
 // 资料夹内全文搜索（返回命中文档与上下文片段）
